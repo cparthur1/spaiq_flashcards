@@ -23,7 +23,7 @@ import { openAccountModal } from './account-modal.js';
 import { appAlert, appConfirm } from './dialogs.js';
 import { getUserApiKey, generateUserApiKey, revokeUserApiKey, testStatsApi, getUserWebhook, saveUserWebhook, testUserWebhook, triggerDailyGoalWebhook, BACKEND_URL } from './backend-api.js';
 import { onAuthChange, auth, getCurrentUserToken } from './firebase-client.js';
-import { checkAndLoadSharedDeck, checkAndUpdateSharedSlots, subscribeToAllSharedSlots, shareDeckToCloud, showShareSuccessDialog } from './share-manager.js';
+import { checkAndLoadSharedDeck, checkAndUpdateSharedSlots, subscribeToAllSharedSlots, shareDeckToCloud, showShareSuccessDialog, showDeckLoader } from './share-manager.js';
 import { debouncedSyncSlotsToCloud, syncSlotsToCloud, syncActiveSlotState, initRealtimeCloudSync, openDeckInSlots, getLocalSlots, saveLocalSlots } from './slot-manager.js';
 import { t, setLanguage, getLanguagePreference, applyTranslations } from './i18n.js';
 import { openImageEditorModal, renderAnnotatedImage, getArrowColorTheme } from './image-editor-modal.js';
@@ -318,6 +318,53 @@ let consecutiveDueCardsCount = 0;
 let consecutiveNewCardsCount = 0;
 let lastCardTopic = '';
 let recentTopics = [];
+let tutorialForcedQueue = [];
+
+function getNormalizedCardType(card) {
+    if (!card) return 'open';
+    if (card.type === 'anki') return 'anki';
+    if (card.type === 'voice') return 'voice';
+    if (card.type === 'image_arrows') return 'image_arrows';
+    if (card.type === 'multiple_choice' && card.options) return 'multiple_choice';
+    if (card.type === 'open_double') return 'open_double';
+    if (card.type === 'fill') return 'fill';
+    if (card.type === 'flowchart') return 'flowchart';
+    return 'open';
+}
+
+function organizeDeckForSharedTutorial() {
+    const playable = (questionsPool || []).filter(isPlayableCard);
+    if (playable.length === 0) {
+        return { types: [], totalTutorialCards: 0 };
+    }
+    const seenTypes = new Set();
+    const firstOfEachType = [];
+    const remainingCards = [];
+    for (const card of playable) {
+        const normType = getNormalizedCardType(card);
+        if (!seenTypes.has(normType)) {
+            seenTypes.add(normType);
+            firstOfEachType.push(card);
+        } else {
+            remainingCards.push(card);
+        }
+    }
+    questionsPool = [...firstOfEachType, ...remainingCards];
+    tutorialForcedQueue = [...firstOfEachType];
+    precomputedNextCard = null;
+    currentStep = Math.max(0, currentStep - 1);
+    saveGameState(true);
+    loadQuestion();
+    return {
+        types: firstOfEachType.map(getNormalizedCardType),
+        totalTutorialCards: firstOfEachType.length
+    };
+}
+
+if (typeof window !== 'undefined') {
+    window.organizeDeckForSharedTutorial = organizeDeckForSharedTutorial;
+    window.getCurrentGameCardType = () => getNormalizedCardType(currentQuestion);
+}
 
 function syncCardToAllQuestions(card, updates = null) {
     if (!card || !Array.isArray(allQuestions)) return;
@@ -2958,7 +3005,9 @@ function precomputeNextCandidate() {
     const candidates = questionsPool.filter(c => c !== currentQuestion);
     const poolToUse = candidates.length > 0 ? candidates : questionsPool;
 
-    if (activeMode === 'notebook') {
+    if (tutorialForcedQueue.length > 0) {
+        precomputedNextCard = tutorialForcedQueue.find(c => questionsPool.includes(c)) || null;
+    } else if (activeMode === 'notebook') {
         precomputedNextCard = selectNextNotebookCard({
             pool: poolToUse,
             currentStep: nextStep,
@@ -3253,6 +3302,7 @@ function showDeckCompletionScreen() {
         }
         precomputedNextCard = null;
         const completedSession = completeCurrentSession();
+        window.dispatchEvent(new CustomEvent('flashcards:deckCompleted'));
         showNotificationPill(t('session_completed_toast'), "stats.svg");
 
         // Silky-smooth translucent gradient shockwave (GPU-composited)
@@ -3475,7 +3525,19 @@ function loadQuestion() {
     questionStartTime = Date.now();
     bookmarkCardBtn.classList.remove('hidden');
 
-    if (activeMode === 'notebook') {
+    let pickedTutorialCard = null;
+    while (tutorialForcedQueue.length > 0) {
+        const candidate = tutorialForcedQueue.shift();
+        if (candidate && questionsPool.includes(candidate)) {
+            pickedTutorialCard = candidate;
+            break;
+        }
+    }
+
+    if (pickedTutorialCard) {
+        currentQuestion = pickedTutorialCard;
+        currentQuestionIndexInPool = questionsPool.indexOf(pickedTutorialCard);
+    } else if (activeMode === 'notebook') {
         currentQuestion = selectNextNotebookCard({
             pool: questionsPool,
             currentStep,
@@ -3672,6 +3734,15 @@ function loadQuestion() {
         submitBtn.classList.remove('hidden');
         answerInput.focus({ preventScroll: true });
     }
+
+    window.dispatchEvent(new CustomEvent('flashcards:questionLoaded', {
+        detail: {
+            type: getNormalizedCardType(currentQuestion),
+            step: currentStep,
+            card: currentQuestion
+        }
+    }));
+
     resetTutorChatSession();
 
     if (isFirstQuestion) {
@@ -7953,7 +8024,10 @@ goToEditorBtn.addEventListener('click', () => {
     } else {
         localStorage.removeItem('editing_deck_is_free_trial');
     }
-    window.location.href = ROUTES.GENERATE;
+    showDeckLoader(t('loading_deck_editor_subtitle'));
+    setTimeout(() => {
+        window.location.href = ROUTES.GENERATE;
+    }, 60);
 });
 
 // --- CLEAR NOTEBOOK LISTENER ---

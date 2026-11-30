@@ -335,6 +335,48 @@ let canvasAnimationId = null;
 let lastFrameTime = 0;
 let balls = [];
 let celebrationParticles = [];
+let lockedMobileCanvasHeight = null;
+let lockedMobileOrientation = null;
+
+function isMobileViewport() {
+    if (typeof window === 'undefined') return false;
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    return coarse || window.innerWidth <= 768;
+}
+
+function getMobileLockedFloorHeight() {
+    const isLandscape = window.innerWidth > window.innerHeight;
+    const orientKey = isLandscape ? 'landscape' : 'portrait';
+    const storageKey = `flashcards_mobile_floor_h_${orientKey}`;
+
+    if (lockedMobileCanvasHeight !== null && lockedMobileOrientation === orientKey) {
+        return lockedMobileCanvasHeight;
+    }
+
+    try {
+        const stored = Number(sessionStorage.getItem(storageKey));
+        if (Number.isFinite(stored) && stored > 200) {
+            lockedMobileCanvasHeight = stored;
+            lockedMobileOrientation = orientKey;
+            return lockedMobileCanvasHeight;
+        }
+    } catch (e) {}
+
+    const initialHeight = Math.round(
+        Math.max(
+            window.innerHeight || 0,
+            window.visualViewport ? window.visualViewport.height : 0
+        )
+    ) || window.innerHeight;
+
+    lockedMobileCanvasHeight = initialHeight;
+    lockedMobileOrientation = orientKey;
+    try {
+        sessionStorage.setItem(storageKey, String(initialHeight));
+    } catch (e) {}
+
+    return lockedMobileCanvasHeight;
+}
 
 const reducedMotionMediaQuery = (typeof window !== 'undefined' && typeof window.matchMedia === 'function')
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -600,8 +642,22 @@ export function resizeCanvas() {
     if (!canvasCtx) canvasCtx = canvasElement.getContext('2d');
     if (!canvasCtx) return;
 
-    canvasElement.width = window.innerWidth;
-    canvasElement.height = window.innerHeight;
+    const targetWidth = window.innerWidth;
+    const isMobile = isMobileViewport();
+    const targetHeight = isMobile ? getMobileLockedFloorHeight() : window.innerHeight;
+
+    if (isMobile) {
+        canvasElement.style.height = `${targetHeight}px`;
+    } else if (canvasElement.style.height) {
+        canvasElement.style.height = '';
+    }
+
+    if (canvasElement.width === targetWidth && canvasElement.height === targetHeight) {
+        return;
+    }
+
+    canvasElement.width = targetWidth;
+    canvasElement.height = targetHeight;
     for (let i = 0; i < balls.length; i++) {
         const ball = balls[i];
         if (ball.y + ball.radius > canvasElement.height) {

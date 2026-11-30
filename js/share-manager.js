@@ -10,7 +10,91 @@ import { ROUTES, generateSecureId, escapeHtml, encodeStoragePayload } from './ut
 import { t } from './i18n.js';
 
 const DELETED_NOTICE_KEY = 'flashcards_deleted_deck_notice';
+const SHARED_LOADER_ID = 'shared-deck-loader';
 let sharedSyncTimeouts = {};
+
+export function showDeckLoader(customSubtitle = null) {
+  const subtitle = customSubtitle || t('loading_deck_subtitle');
+  let loader = document.getElementById(SHARED_LOADER_ID);
+  if (!loader) {
+    loader = document.createElement('div');
+    loader.id = SHARED_LOADER_ID;
+    loader.setAttribute('role', 'status');
+    loader.setAttribute('aria-live', 'polite');
+    loader.innerHTML = `
+      <div class="shared-loader-card">
+        <div class="shared-loader-stack" aria-hidden="true">
+          <div class="shared-loader-mini-card card-back"></div>
+          <div class="shared-loader-mini-card card-mid"></div>
+          <div class="shared-loader-mini-card card-front">
+            <span class="material-symbols-rounded">style</span>
+          </div>
+        </div>
+        <h2 class="shared-loader-title">${escapeHtml(t('loading_deck_title'))}</h2>
+        <p class="shared-loader-subtitle">${escapeHtml(subtitle)}</p>
+        <div class="shared-loader-track" aria-hidden="true">
+          <div class="shared-loader-bar"></div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(loader);
+  } else {
+    const subEl = loader.querySelector('.shared-loader-subtitle');
+    if (subEl) subEl.textContent = subtitle;
+  }
+  loader.classList.remove('is-leaving');
+  requestAnimationFrame(() => {
+    loader.classList.add('is-visible');
+  });
+}
+
+export function hideDeckLoader() {
+  const loader = document.getElementById(SHARED_LOADER_ID);
+  if (!loader) return;
+  loader.classList.remove('is-visible');
+  loader.classList.add('is-leaving');
+
+  const removeEl = () => {
+    if (loader.parentNode) loader.parentNode.removeChild(loader);
+  };
+
+  if (typeof loader.getAnimations === 'function' && loader.getAnimations().length === 0) {
+    setTimeout(removeEl, 140);
+    return;
+  }
+  loader.addEventListener('transitionend', removeEl, { once: true });
+  setTimeout(removeEl, 280);
+}
+
+const showSharedDeckLoader = showDeckLoader;
+const hideSharedDeckLoader = hideDeckLoader;
+
+function isBrandNewUserBeforeImport() {
+  if (localStorage.getItem('flashcards_tutorial_completed') === 'true') return false;
+  if (
+    localStorage.getItem('flashcardsSave') ||
+    localStorage.getItem('flashcardsExam') ||
+    localStorage.getItem('flashcardsNotebook') ||
+    localStorage.getItem('flashcardsActiveMode') ||
+    localStorage.getItem('flashcards_stats') ||
+    localStorage.getItem('flashcardsStats') ||
+    localStorage.getItem('flashcards_daily_streak')
+  ) {
+    return false;
+  }
+  const slotsRaw = localStorage.getItem('flashcards_slots_manifest');
+  if (slotsRaw) {
+    try {
+      const parsed = JSON.parse(slotsRaw);
+      if (parsed && Array.isArray(parsed.slots) && parsed.slots.length > 0) {
+        return false;
+      }
+    } catch (e) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * Automatically sync an edited/updated deck to its shared Firestore document.
@@ -235,6 +319,8 @@ export async function checkAndLoadSharedDeck() {
     return false;
   }
 
+  showSharedDeckLoader();
+
   try {
     const shareDocRef = doc(db, 'shares', shareSlug);
     const snap = await getDoc(shareDocRef);
@@ -244,6 +330,7 @@ export async function checkAndLoadSharedDeck() {
 
       // Check if creator deleted this shared deck
       if (shareData.deleted === true) {
+        hideSharedDeckLoader();
         handleDeletedDeckRedirect();
         return true;
       }
@@ -271,6 +358,7 @@ export async function checkAndLoadSharedDeck() {
       if (targetSlot === null) {
         const allThreeShared = existingSlots.length === 3 && existingSlots.every(s => s && s.deckData && s.cardCount > 0 && (s.shareSlug || s.isFixed));
         if (allThreeShared) {
+          hideSharedDeckLoader();
           const chosen = await promptSlotSelectionForReplacement({
             newDeckTitle: title,
             newCardCount: (deckData.allQuestions || []).length,
@@ -281,9 +369,17 @@ export async function checkAndLoadSharedDeck() {
             window.history.replaceState({}, document.title, cleanUrl);
             return false;
           }
+          showSharedDeckLoader();
           deleteSlot(chosen);
           targetSlot = chosen;
         }
+      }
+
+      // Detect new user BEFORE openDeckInSlots writes localStorage keys
+      const isNewUser = isBrandNewUserBeforeImport();
+      if (isNewUser) {
+        sessionStorage.setItem('flashcards_shared_new_user_tutorial', 'true');
+        localStorage.setItem('flashcards_tutorial_step', 'SHARED_ASK');
       }
 
       // Load into slots and fix it
@@ -306,14 +402,20 @@ export async function checkAndLoadSharedDeck() {
       // Redirect directly into game
       if (!window.location.pathname.includes('game.html')) {
         window.location.href = ROUTES.GAME;
+        return true;
       }
-      return true;
+
+      // Already on game.html: dismiss loader and let initGame() load the imported deck
+      hideSharedDeckLoader();
+      return false;
     } else {
+      hideSharedDeckLoader();
       handleDeletedDeckRedirect();
       return true;
     }
   } catch (err) {
     console.error('Erro ao carregar baralho compartilhado:', err);
+    hideSharedDeckLoader();
     handleDeletedDeckRedirect();
     return true;
   }

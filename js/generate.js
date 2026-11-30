@@ -3,7 +3,7 @@ import { initExploreModal, openProModal, openExtraDeckModal, isUserPro, getUserP
 import { onAuthChange, getCurrentUserToken } from './firebase-client.js';
 import { BACKEND_URL } from './backend-api.js';
 import { openDeckInSlots, syncSlotsToCloud, debouncedSyncSlotsToCloud, getLocalSlots, saveLocalSlots } from './slot-manager.js';
-import { syncSharedDeckToFirestore, shareDeckToCloud, showShareSuccessDialog } from './share-manager.js';
+import { syncSharedDeckToFirestore, shareDeckToCloud, showShareSuccessDialog, hideDeckLoader } from './share-manager.js';
 import { t, getCurrentLanguage } from './i18n.js';
 import { appAlert, appConfirm, appPrompt } from './dialogs.js';
 import { savePendingGeneration, getPendingGeneration, clearPendingGeneration } from './pending-generation.js';
@@ -6158,7 +6158,11 @@ window.addEventListener('DOMContentLoaded', async () => {
             localStorage.removeItem('editing_deck_exam_data');
         } catch (e) {
             console.error("Erro ao carregar deck salvo:", e);
+        } finally {
+            hideDeckLoader();
         }
+    } else {
+        hideDeckLoader();
     }
 
     // Post-payment checks: URL query parameter ?open_ai_modal=true

@@ -21,6 +21,7 @@ import { t } from './i18n.js';
 export const TUTORIAL_COMPLETED_KEY = 'flashcards_tutorial_completed';
 export const TUTORIAL_STEP_KEY = 'flashcards_tutorial_step';
 export const TUTORIAL_FORCE_REPLAY_KEY = 'flashcards_tutorial_force_replay';
+export const SHARED_TUTORIAL_KEY = 'flashcards_shared_new_user_tutorial';
 
 let fairyContainer = null;
 let speechBubble = null;
@@ -419,6 +420,9 @@ function initSpeechBubbleDOM() {
             <span id="tutorial-text-content"></span><span id="tutorial-text-cursor" class="tutorial-typing-cursor"></span>
         </div>
         <div id="tutorial-bubble-actions" class="tutorial-bubble-actions">
+            <button type="button" id="tutorial-secondary-btn" class="tutorial-secondary-btn is-hidden" style="display: none;">
+                <span id="tutorial-secondary-btn-text"></span>
+            </button>
             <button type="button" id="tutorial-action-btn" class="tutorial-action-btn is-hidden">
                 <span id="tutorial-action-btn-text"></span>
                 <span class="material-symbols-rounded text-sm">arrow_forward</span>
@@ -438,7 +442,7 @@ function initSpeechBubbleDOM() {
 
     // Fast-forward typewriter or execute action on bubble click
     speechBubble.addEventListener('click', (e) => {
-        if (e.target.closest('#tutorial-skip-btn') || e.target.closest('#tutorial-action-btn')) {
+        if (e.target.closest('#tutorial-skip-btn') || e.target.closest('#tutorial-action-btn') || e.target.closest('#tutorial-secondary-btn')) {
             return;
         }
         if (isTypewriterActive) {
@@ -512,10 +516,12 @@ function renderTypewriterText(fullText, onComplete = null) {
     const contentEl = speechBubble ? speechBubble.querySelector('#tutorial-text-content') : null;
     const cursorEl = speechBubble ? speechBubble.querySelector('#tutorial-text-cursor') : null;
     const actionBtn = speechBubble ? speechBubble.querySelector('#tutorial-action-btn') : null;
+    const secondaryBtn = speechBubble ? speechBubble.querySelector('#tutorial-secondary-btn') : null;
 
     if (contentEl) contentEl.textContent = '';
     if (cursorEl) cursorEl.style.display = 'inline-block';
     if (actionBtn) actionBtn.classList.add('is-hidden');
+    if (secondaryBtn) secondaryBtn.classList.add('is-hidden');
 
     let charIndex = 0;
     const len = fullText.length;
@@ -543,6 +549,7 @@ function renderTypewriterText(fullText, onComplete = null) {
             typewriterTimer = null;
             if (cursorEl) cursorEl.style.display = 'none';
             if (actionBtn) actionBtn.classList.remove('is-hidden');
+            if (secondaryBtn && secondaryBtn.style.display !== 'none') secondaryBtn.classList.remove('is-hidden');
             if (typeof onComplete === 'function') {
                 onComplete();
             }
@@ -563,19 +570,23 @@ function completeTypewriterEarly() {
     const contentEl = speechBubble ? speechBubble.querySelector('#tutorial-text-content') : null;
     const cursorEl = speechBubble ? speechBubble.querySelector('#tutorial-text-cursor') : null;
     const actionBtn = speechBubble ? speechBubble.querySelector('#tutorial-action-btn') : null;
+    const secondaryBtn = speechBubble ? speechBubble.querySelector('#tutorial-secondary-btn') : null;
 
     if (contentEl) contentEl.textContent = currentFullText;
     if (cursorEl) cursorEl.style.display = 'none';
     if (actionBtn) actionBtn.classList.remove('is-hidden');
+    if (secondaryBtn && secondaryBtn.style.display !== 'none') secondaryBtn.classList.remove('is-hidden');
     return true;
 }
 
-function showBubble(text, buttonText, onActionClick) {
+function showBubble(text, buttonText, onActionClick, secondaryButtonText = null, onSecondaryClick = null) {
     if (!speechBubble) initSpeechBubbleDOM();
     currentActionCallback = onActionClick;
 
     const actionBtn = speechBubble.querySelector('#tutorial-action-btn');
     const btnLabel = speechBubble.querySelector('#tutorial-action-btn-text');
+    const secondaryBtn = speechBubble.querySelector('#tutorial-secondary-btn');
+    const secondaryLabel = speechBubble.querySelector('#tutorial-secondary-btn-text');
 
     if (btnLabel && buttonText) {
         btnLabel.textContent = buttonText;
@@ -592,7 +603,25 @@ function showBubble(text, buttonText, onActionClick) {
         }
     }
 
+    if (secondaryLabel && secondaryButtonText) {
+        secondaryLabel.textContent = secondaryButtonText;
+    }
+    if (secondaryBtn) {
+        if (secondaryButtonText) {
+            secondaryBtn.style.display = 'inline-flex';
+            secondaryBtn.onclick = (e) => {
+                e.stopPropagation();
+                if (typeof onSecondaryClick === 'function') onSecondaryClick();
+            };
+        } else {
+            secondaryBtn.style.display = 'none';
+            secondaryBtn.classList.add('is-hidden');
+        }
+    }
+
     positionBubble();
+    speechBubble.inert = false;
+    speechBubble.removeAttribute('aria-hidden');
     speechBubble.classList.add('is-visible');
 
     // Run game in-line typewriter animation
@@ -602,6 +631,8 @@ function showBubble(text, buttonText, onActionClick) {
 function hideBubble() {
     if (speechBubble) {
         speechBubble.classList.remove('is-visible');
+        speechBubble.setAttribute('aria-hidden', 'true');
+        speechBubble.inert = true;
     }
     if (typewriterTimer) {
         clearTimeout(typewriterTimer);
@@ -671,8 +702,10 @@ export function skipTutorial() {
     }
 
     sessionStorage.removeItem(TUTORIAL_FORCE_REPLAY_KEY);
+    sessionStorage.removeItem(SHARED_TUTORIAL_KEY);
     localStorage.setItem(TUTORIAL_COMPLETED_KEY, 'true');
     localStorage.removeItem(TUTORIAL_STEP_KEY);
+    cleanupSharedDeckListeners();
 }
 
 function despawnTutorial() {
@@ -1084,22 +1117,230 @@ function runStepH() {
     }, 1100);
 }
 
+// --- SHARED DECK NEW-USER TUTORIAL FLOW ---
+
+let sharedTeachRemaining = 0;
+let sharedQuestionListener = null;
+let sharedDeckCompletedListener = null;
+const taughtSharedTypes = new Set();
+
+function cleanupSharedDeckListeners() {
+    if (sharedQuestionListener) {
+        window.removeEventListener('flashcards:questionLoaded', sharedQuestionListener);
+        sharedQuestionListener = null;
+    }
+    if (sharedDeckCompletedListener) {
+        window.removeEventListener('flashcards:deckCompleted', sharedDeckCompletedListener);
+        sharedDeckCompletedListener = null;
+    }
+    sharedTeachRemaining = 0;
+    taughtSharedTypes.clear();
+}
+
+function getSharedTypeBubbleKey(type) {
+    const map = {
+        anki: 'tutorial_shared_type_anki',
+        voice: 'tutorial_shared_type_voice',
+        multiple_choice: 'tutorial_shared_type_multiple_choice',
+        open: 'tutorial_shared_type_open',
+        open_double: 'tutorial_shared_type_open_double',
+        fill: 'tutorial_shared_type_fill',
+        image_arrows: 'tutorial_shared_type_image_arrows',
+        flowchart: 'tutorial_shared_type_flowchart'
+    };
+    return map[type] || 'tutorial_shared_type_open';
+}
+
+function getSharedTypeHighlightTarget(type) {
+    const selectorMap = {
+        anki: '#anki-controls-area',
+        voice: '#anki-controls-area',
+        multiple_choice: '#mc-answer-area',
+        open: '#open-answer-area',
+        open_double: '#open-double-answer-area',
+        fill: '#question-card',
+        image_arrows: '#image-arrows-answer-area',
+        flowchart: '#flowchart-answer-area'
+    };
+    const sel = selectorMap[type] || '#question-card';
+    const el = document.querySelector(sel);
+    return el && !el.classList.contains('hidden') ? el : document.getElementById('question-card');
+}
+
+function teachSharedCardType(type, isLastType = false) {
+    clearTimeout(stepTimer);
+    clearHighlight();
+
+    const targetEl = getSharedTypeHighlightTarget(type);
+    let targetX = Math.min(90, window.innerWidth * 0.14);
+    let targetY = Math.max(120, window.innerHeight - 180);
+
+    if (targetEl) {
+        const rect = targetEl.getBoundingClientRect();
+        if (rect.left > 110) {
+            targetX = Math.max(60, rect.left - 50);
+            targetY = Math.min(window.innerHeight - 130, Math.max(110, rect.top + 30));
+        } else {
+            targetX = Math.min(window.innerWidth - 90, rect.left + 40);
+            targetY = Math.max(95, rect.top - 50);
+        }
+    }
+
+    playTutorialSound('tutorial_hey.mp3');
+
+    const handleDoneForType = () => {
+        clearHighlight();
+        if (isLastType) {
+            finishSharedDeckTeach();
+        } else {
+            hideBubble();
+        }
+    };
+
+    flyFairyTo(targetX, targetY, 750, () => {
+        if (targetEl) highlightElement(targetEl);
+        showBubble(
+            t(getSharedTypeBubbleKey(type)),
+            t('tutorial_shared_btn_got_it'),
+            handleDoneForType
+        );
+        if (fairyContainer) {
+            fairyContainer.onclick = () => handleFairyClick(handleDoneForType);
+        }
+    });
+}
+
+function finishSharedDeckTeach() {
+    cleanupSharedDeckListeners();
+    clearTimeout(stepTimer);
+    clearHighlight();
+
+    playTutorialSound('tutorial_out.mp3');
+    spawnParticle(fairyX, fairyY, 28, true);
+
+    const dismiss = () => {
+        clearTimeout(stepTimer);
+        hideBubble();
+        flyFairyTo(-120, window.innerHeight + 120, 950, () => {
+            despawnTutorial();
+            sessionStorage.removeItem(SHARED_TUTORIAL_KEY);
+            localStorage.setItem(TUTORIAL_COMPLETED_KEY, 'true');
+            localStorage.removeItem(TUTORIAL_STEP_KEY);
+        });
+    };
+
+    showBubble(
+        t('tutorial_shared_done'),
+        t('tutorial_shared_btn_start'),
+        dismiss
+    );
+
+    if (fairyContainer) {
+        fairyContainer.onclick = () => handleFairyClick(dismiss);
+    }
+
+    stepTimer = setTimeout(dismiss, 8000);
+}
+
+function startSharedDeckTeach() {
+    clearTimeout(stepTimer);
+    clearHighlight();
+    localStorage.setItem(TUTORIAL_STEP_KEY, 'SHARED_TEACH');
+
+    cleanupSharedDeckListeners();
+
+    const attachAfterFirst = (result) => {
+        if (!result || result.totalTutorialCards <= 0) {
+            const fallbackType = typeof window.getCurrentGameCardType === 'function' ? window.getCurrentGameCardType() : 'open';
+            sharedTeachRemaining = 0;
+            teachSharedCardType(fallbackType, true);
+            return;
+        }
+
+        sharedTeachRemaining = Math.max(0, result.totalTutorialCards - 1);
+        taughtSharedTypes.clear();
+        taughtSharedTypes.add(result.types[0]);
+
+        sharedQuestionListener = (e) => {
+            const cardType = (e && e.detail && e.detail.type) || 'open';
+            if (taughtSharedTypes.has(cardType)) {
+                if (sharedTeachRemaining <= 0) {
+                    finishSharedDeckTeach();
+                }
+                return;
+            }
+            if (sharedTeachRemaining > 0) {
+                taughtSharedTypes.add(cardType);
+                sharedTeachRemaining--;
+                teachSharedCardType(cardType, sharedTeachRemaining === 0);
+            } else {
+                finishSharedDeckTeach();
+            }
+        };
+        sharedDeckCompletedListener = () => {
+            finishSharedDeckTeach();
+        };
+        window.addEventListener('flashcards:questionLoaded', sharedQuestionListener);
+        window.addEventListener('flashcards:deckCompleted', sharedDeckCompletedListener);
+        teachSharedCardType(result.types[0], sharedTeachRemaining === 0);
+    };
+
+    if (typeof window.organizeDeckForSharedTutorial === 'function') {
+        attachAfterFirst(window.organizeDeckForSharedTutorial());
+    } else {
+        setTimeout(() => {
+            const res = typeof window.organizeDeckForSharedTutorial === 'function'
+                ? window.organizeDeckForSharedTutorial()
+                : null;
+            attachAfterFirst(res);
+        }, 250);
+    }
+}
+
+function finishSharedTutorialEarly() {
+    sessionStorage.removeItem(SHARED_TUTORIAL_KEY);
+    cleanupSharedDeckListeners();
+    runStepH();
+}
+
+function runSharedDeckAsk() {
+    createFairyDOM();
+    const initialX = Math.min(100, window.innerWidth * 0.14);
+    const initialY = Math.max(140, window.innerHeight * 0.42);
+    updateFairyPosition(initialX, initialY);
+
+    playTutorialSound('tutorial_hello.mp3');
+
+    showBubble(
+        t('tutorial_shared_ask'),
+        t('tutorial_shared_btn_yes'),
+        () => startSharedDeckTeach(),
+        t('tutorial_shared_btn_self'),
+        () => finishSharedTutorialEarly()
+    );
+
+    if (fairyContainer) {
+        fairyContainer.onclick = () => handleFairyClick(() => startSharedDeckTeach());
+    }
+}
+
 // --- INITIALIZATION ENTRY POINT ---
 
 export function initTutorial() {
     const isForceReplay = sessionStorage.getItem(TUTORIAL_FORCE_REPLAY_KEY) === 'true';
     const isCompleted = localStorage.getItem(TUTORIAL_COMPLETED_KEY) === 'true';
+    const savedStep = localStorage.getItem(TUTORIAL_STEP_KEY);
+    const isSharedNewUser = sessionStorage.getItem(SHARED_TUTORIAL_KEY) === 'true' ||
+        savedStep === 'SHARED_ASK' || savedStep === 'SHARED_TEACH';
 
-    // If completed and not forced replay, never run
-    if (isCompleted && !isForceReplay) {
+    // If completed and not forced replay (and not shared new-user flow), never run
+    if (isCompleted && !isForceReplay && !isSharedNewUser) {
         return;
     }
 
-    const savedStep = localStorage.getItem(TUTORIAL_STEP_KEY);
-
     // If not in the middle of a step and user has already played before,
     // mark completed so it never appears for existing players!
-    if (!savedStep && !isForceReplay && hasUserPlayedBefore()) {
+    if (!savedStep && !isForceReplay && !isSharedNewUser && hasUserPlayedBefore()) {
         localStorage.setItem(TUTORIAL_COMPLETED_KEY, 'true');
         return;
     }
@@ -1110,6 +1351,9 @@ export function initTutorial() {
     const isGame = currentPath.includes('game.html');
 
     if (isIndex) {
+        if (new URLSearchParams(window.location.search).has('share')) {
+            return;
+        }
         if (!savedStep || savedStep === 'A') {
             setTimeout(runStepA, 600);
         } else if (savedStep === 'B') {
@@ -1130,7 +1374,9 @@ export function initTutorial() {
             setTimeout(runStepF, 400);
         }
     } else if (isGame) {
-        if (savedStep === 'G' || (isForceReplay && !savedStep)) {
+        if (isSharedNewUser) {
+            setTimeout(runSharedDeckAsk, 650);
+        } else if (savedStep === 'G' || (isForceReplay && !savedStep)) {
             setTimeout(runStepG, 700);
         } else if (savedStep === 'H') {
             setTimeout(runStepH, 400);

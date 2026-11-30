@@ -1743,8 +1743,10 @@
                 var isForceReplay = sessionStorage.getItem('flashcards_tutorial_force_replay') === 'true';
                 var isCompleted = localStorage.getItem('flashcards_tutorial_completed') === 'true';
                 var activeStep = localStorage.getItem('flashcards_tutorial_step');
+                var isSharedNewUser = sessionStorage.getItem('flashcards_shared_new_user_tutorial') === 'true' ||
+                    activeStep === 'SHARED_ASK' || activeStep === 'SHARED_TEACH';
 
-                if (isCompleted && !isForceReplay) {
+                if (isCompleted && !isForceReplay && !isSharedNewUser) {
                     window.replayTutorial = function() {
                         localStorage.removeItem('flashcards_tutorial_completed');
                         localStorage.removeItem('flashcards_tutorial_step');
@@ -1754,7 +1756,7 @@
                     return;
                 }
 
-                if (!activeStep && !isForceReplay) {
+                if (!activeStep && !isForceReplay && !isSharedNewUser) {
                     var hasPlayed = Boolean(
                         localStorage.getItem('flashcardsSave') ||
                         localStorage.getItem('flashcardsExam') ||

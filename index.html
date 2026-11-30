@@ -278,6 +278,11 @@
     <script>
         (function() {
             try {
+                var hasShareParam = new URLSearchParams(window.location.search).has('share');
+                if (hasShareParam) {
+                    return;
+                }
+
                 var isForceReplay = sessionStorage.getItem('flashcards_tutorial_force_replay') === 'true';
                 var isCompleted = localStorage.getItem('flashcards_tutorial_completed') === 'true';
                 var activeStep = localStorage.getItem('flashcards_tutorial_step');
