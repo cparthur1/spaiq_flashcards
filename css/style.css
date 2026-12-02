@@ -3,7 +3,6 @@
    Following @material/web Guidelines (https://m3.material.io & MWC)
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..800;1,6..72,400..700&display=swap');
 @import url('../assets/fonts/fonts.css');
 
 :root {
@@ -914,8 +913,6 @@ a:where(.m3-btn-group-item),
     background: #475569;
     filter: saturate(0.45);
     opacity: 0.96;
-}
-    backface-visibility: hidden;
 }
 
 /* Card Shake on Wrong Guess */
@@ -3560,7 +3557,7 @@ mark.card-hl-red {
 /* Native Hardware-Accelerated Virtualization for Flashcard Items */
 .flashcard-item {
     content-visibility: auto;
-    contain-intrinsic-size: auto none auto 136px;
+    contain-intrinsic-size: auto 136px;
 }
 
 /* ==========================================================================
@@ -3855,10 +3852,6 @@ input[type="search"].fill-blank-input::-webkit-search-results-decoration {
         transition: none !important;
     }
 }
-
-/* ==========================================================================
-   VOICE CARD MODE: "EXPLICAR EM VOZ ALTA" (PRO FEATURE & ANIMATIONS)
-   ========================================================================== */
 
 /* ==========================================================================
    VOICE CARD MODE: "EXPLICAR EM VOZ ALTA" (PRO FEATURE & ANIMATIONS)

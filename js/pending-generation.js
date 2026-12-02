@@ -28,9 +28,9 @@ function openDatabase() {
 }
 
 /**
- * Serializes files into ArrayBuffers for IndexedDB storage
+ * Packages File/Blob entries natively for IndexedDB without eager ArrayBuffer copies
  * @param {File[]} fileList
- * @returns {Promise<Array<{ name: string, type: string, lastModified: number, size: number, buffer: ArrayBuffer }>>}
+ * @returns {Promise<Array<{ name: string, type: string, lastModified: number, size: number, blob: Blob }>>}
  */
 async function serializeFiles(fileList) {
   const serialized = [];
@@ -39,35 +39,39 @@ async function serializeFiles(fileList) {
   for (const file of fileList) {
     if (!file) continue;
     try {
-      const buffer = await file.arrayBuffer();
+      const mime = file.type || 'application/octet-stream';
+      const blob = file instanceof Blob ? file : new Blob([file], { type: mime });
       serialized.push({
-        name: file.name,
-        type: file.type || 'application/octet-stream',
+        name: file.name || 'material',
+        type: mime,
         lastModified: file.lastModified || Date.now(),
-        size: file.size,
-        buffer
+        size: file.size || blob.size,
+        blob
       });
     } catch (e) {
-      console.warn('[PendingGen] Erro ao serializar arquivo:', file.name, e);
+      console.warn('[PendingGen] Erro ao serializar arquivo:', file?.name, e);
     }
   }
   return serialized;
 }
 
 /**
- * Reconstructs native File objects from ArrayBuffers
- * @param {Array<{ name: string, type: string, lastModified: number, buffer: ArrayBuffer }>} serializedList
+ * Reconstructs native File objects from stored Blobs (or legacy ArrayBuffers)
+ * @param {Array<{ name: string, type: string, lastModified: number, blob?: Blob, buffer?: ArrayBuffer }>} serializedList
  * @returns {File[]}
  */
 function deserializeFiles(serializedList) {
   if (!Array.isArray(serializedList)) return [];
-  return serializedList.map(item => {
-    const blob = new Blob([item.buffer], { type: item.type });
-    return new File([blob], item.name, {
-      type: item.type,
-      lastModified: item.lastModified
+  return serializedList
+    .filter(item => item && (item.blob || item.buffer))
+    .map(item => {
+      const mime = item.type || 'application/octet-stream';
+      const blob = item.blob instanceof Blob ? item.blob : new Blob([item.buffer], { type: mime });
+      return new File([blob], item.name || 'material', {
+        type: mime,
+        lastModified: item.lastModified || Date.now()
+      });
     });
-  });
 }
 
 /**

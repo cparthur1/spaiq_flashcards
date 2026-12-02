@@ -42,13 +42,16 @@ export function getStripeClient(env) {
   if (!env.STRIPE_SECRET_KEY) {
     throw new Error('STRIPE_SECRET_KEY não configurada no servidor.');
   }
-  return new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2026-03-25.dahlia' });
+  return new Stripe(env.STRIPE_SECRET_KEY, {
+    apiVersion: '2026-03-25.dahlia',
+    httpClient: Stripe.createFetchHttpClient()
+  });
 }
 
 /**
  * Create Stripe Embedded Checkout Session for Pro Subscription (R$ 4,99/mês)
  */
-export async function createSubscription({ env, user, returnUrl }) {
+export async function createSubscription({ env, user, returnUrl, customerId = null }) {
   const stripe = getStripeClient(env);
   const mode = "subscription";
   const safeReturnUrl = sanitizeReturnUrl(returnUrl, true);
@@ -73,7 +76,11 @@ export async function createSubscription({ env, user, returnUrl }) {
   };
 
   if (user) {
-    sessionParams.customer_email = user.email;
+    if (customerId && typeof customerId === 'string') {
+      sessionParams.customer = customerId;
+    } else if (user.email) {
+      sessionParams.customer_email = user.email;
+    }
     sessionParams.client_reference_id = user.uid;
     sessionParams.metadata = { uid: user.uid };
     sessionParams.subscription_data = {
@@ -86,13 +93,10 @@ export async function createSubscription({ env, user, returnUrl }) {
   if (user) {
     try {
       const serviceAccount = getServiceAccount(env);
+      // Store checkout session reference without clobbering any active subscription status
       await updateUserDocument(serviceAccount, user.uid, {
-        subscription: {
-          id: session.id,
-          provider: 'stripe',
-          status: 'pending',
-          updatedAt: new Date().toISOString()
-        }
+        pendingCheckoutSessionId: session.id,
+        pendingCheckoutUpdatedAt: new Date().toISOString()
       });
     } catch (dbErr) {
       console.warn('[Stripe] Falha ao persistir sessão pendente no Firestore:', dbErr.message);
@@ -105,7 +109,7 @@ export async function createSubscription({ env, user, returnUrl }) {
 /**
  * Create Stripe Embedded Checkout Session for Extra Deck Generation
  */
-export async function createExtraGenerationPayment({ env, user, isPro, returnUrl }) {
+export async function createExtraGenerationPayment({ env, user, isPro, returnUrl, customerId = null }) {
   const stripe = getStripeClient(env);
   const mode = "payment";
 
@@ -136,7 +140,7 @@ export async function createExtraGenerationPayment({ env, user, isPro, returnUrl
           name: isProUser ? 'Geração Extra de Baralho Pro (IA)' : 'Geração de Baralho com IA (Avulsa)',
           description: isProUser
             ? '1 geração adicional de baralho com IA para assinante Pro'
-            : '1 geração avulsa de baralho com IA de alta precisão (Gemini Flash Thinking)'
+            : '1 geração avulsa de baralho com IA de alta precisão'
         }
       },
       quantity: 1
@@ -160,7 +164,11 @@ export async function createExtraGenerationPayment({ env, user, isPro, returnUrl
   };
 
   if (user) {
-    sessionParams.customer_email = user.email;
+    if (customerId && typeof customerId === 'string') {
+      sessionParams.customer = customerId;
+    } else if (user.email) {
+      sessionParams.customer_email = user.email;
+    }
     sessionParams.client_reference_id = user.uid;
     sessionParams.metadata = { uid: user.uid, type: "extra_deck" };
   } else {
@@ -168,31 +176,30 @@ export async function createExtraGenerationPayment({ env, user, isPro, returnUrl
   }
 
   const session = await stripe.checkout.sessions.create(sessionParams);
-  return { url: session.url, client_secret: session.client_secret, sessionId: session.id };
+  return { url: session.url, client_secret: session.client_secret, sessionId: session.sessionId || session.id };
 }
 
 /**
- * Check if customer has an active subscription in Stripe by email
+ * Check if customer has an active or trialing subscription in Stripe by email
  */
 export async function checkCustomerProStatusInStripe({ env, email }) {
   if (!email || !env.STRIPE_SECRET_KEY) return { isPro: false };
   try {
     const stripe = getStripeClient(env);
-    const customers = await stripe.customers.list({ email: email.toLowerCase().trim(), limit: 1 });
-    if (customers.data.length > 0) {
-      const customerId = customers.data[0].id;
+    const customers = await stripe.customers.list({ email: email.toLowerCase().trim(), limit: 10 });
+    for (const cust of customers.data || []) {
       const subs = await stripe.subscriptions.list({
-        customer: customerId,
-        status: 'active',
-        limit: 1
+        customer: cust.id,
+        status: 'all',
+        limit: 10
       });
-      if (subs.data.length > 0) {
-        const sub = subs.data[0];
+      const activeSub = (subs.data || []).find(s => s.status === 'active' || s.status === 'trialing');
+      if (activeSub) {
         return {
           isPro: true,
-          customerId,
-          subscriptionId: sub.id,
-          status: sub.status
+          customerId: cust.id,
+          subscriptionId: activeSub.id,
+          status: activeSub.status
         };
       }
     }
@@ -200,6 +207,15 @@ export async function checkCustomerProStatusInStripe({ env, email }) {
     console.warn('[Stripe] Falha ao verificar status por email:', err.message);
   }
   return { isPro: false };
+}
+
+/**
+ * Delete a Stripe Customer (also cancels remaining subscriptions cleanly)
+ */
+export async function deleteStripeCustomer({ env, customerId }) {
+  if (!customerId || !env.STRIPE_SECRET_KEY) return null;
+  const stripe = getStripeClient(env);
+  return await stripe.customers.del(customerId);
 }
 
 /**

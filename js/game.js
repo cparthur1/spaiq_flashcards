@@ -1,4 +1,4 @@
-import { normalizeString, calculateSimilarity, shuffleArray, ROUTES, renderMathAndMarkdown, sanitizeHtml, generateSecureId, stripHtml, escapeHtml, sanitizeImageUrl, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openWithMotion, closeWithMotion, openModalWithMotion, closeModalWithMotion, triggerSpringPop, buildGoogleProChipHtml } from './utils.js';
+import { normalizeString, calculateSimilarity, shuffleArray, ROUTES, renderMathAndMarkdown, sanitizeHtml, generateSecureId, stripHtml, escapeHtml, sanitizeImageUrl, safeJsonParse, parseDeckBackupPayload, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openWithMotion, closeWithMotion, openModalWithMotion, closeModalWithMotion, triggerSpringPop, buildGoogleProChipHtml } from './utils.js';
 import { isPlayableCard, calculateThinkingGap, calculateProportionalStepGap, recordNormalCardOutcome, revertNormalCardErrorOnAiCorrection, resetCardForNewSession, selectNextCard, isLeechCard, shouldGraduateCard, formatTimeDisplay, getCardTopic } from './engine/scheduler.js';
 import { getDailyStreak, recordDailyCardAnswered, inferNotebookQuality, calculateNotebookNextSchedule, selectNextNotebookCard, getNotebookDueCounts, isDifficultCard, getTodayDateString, recordNotebookGoalBeaten, getNotebookDailyGoal, getNotebookSchedulerMode, setNotebookSchedulerMode } from './engine/notebook-scheduler.js';
 import {
@@ -25,7 +25,7 @@ import { getUserApiKey, generateUserApiKey, revokeUserApiKey, testStatsApi, getU
 import { onAuthChange, auth, getCurrentUserToken } from './firebase-client.js';
 import { checkAndLoadSharedDeck, checkAndUpdateSharedSlots, subscribeToAllSharedSlots, shareDeckToCloud, showShareSuccessDialog, showDeckLoader } from './share-manager.js';
 import { debouncedSyncSlotsToCloud, syncSlotsToCloud, syncActiveSlotState, initRealtimeCloudSync, openDeckInSlots, getLocalSlots, saveLocalSlots } from './slot-manager.js';
-import { t, setLanguage, getLanguagePreference, applyTranslations } from './i18n.js';
+import { t, setLanguage, getLanguagePreference, getCurrentLanguage, applyTranslations } from './i18n.js';
 import { openImageEditorModal, renderAnnotatedImage, getArrowColorTheme } from './image-editor-modal.js';
 
 // --- DOM ELEMENTS ---
@@ -41,7 +41,6 @@ const deckItemNotebook = document.getElementById('deck-item-notebook');
 const notebookStreakBadge = document.getElementById('notebook-streak-badge');
 const notebookStreakFire = document.getElementById('notebook-streak-fire');
 const notebookStreakCount = document.getElementById('notebook-streak-count');
-const counterLeftWrapper = document.getElementById('counter-left-wrapper');
 const clearNotebookBtn = document.getElementById('clear-notebook-btn');
 const cardDifficultTag = document.getElementById('card-difficult-tag');
 const notebookStageTag = cardDifficultTag;
@@ -106,8 +105,14 @@ const hlAiOpenChatBtn = document.getElementById('hl-ai-open-chat-btn');
 const hlAiLoading = document.getElementById('hl-ai-loading');
 const hlAiContent = document.getElementById('hl-ai-content');
 let isHandoffAnimating = false;
-const scoreDisplay = document.getElementById('score');
-const questionsLeftDisplay = document.getElementById('questions-left');
+function setScoreDisplayText(val) {
+    const el = document.getElementById('score');
+    if (el) el.textContent = String(val);
+}
+function setQuestionsLeftDisplayText(val) {
+    const el = document.getElementById('questions-left');
+    if (el) el.textContent = String(val);
+}
 const questionCard = document.getElementById('question-card');
 const deleteCardBtn = document.getElementById('delete-card-btn');
 const questionImageContainer = document.getElementById('question-image-container');
@@ -313,6 +318,7 @@ let currentQuestion = {};
 let currentQuestionIndexInPool = -1;
 let isFirstQuestion = true;
 let isAnimating = false;
+let activeAnimationToken = 0;
 let currentStep = 0;
 let consecutiveDueCardsCount = 0;
 let consecutiveNewCardsCount = 0;
@@ -366,13 +372,21 @@ if (typeof window !== 'undefined') {
     window.getCurrentGameCardType = () => getNormalizedCardType(currentQuestion);
 }
 
+function isSameCardIdentity(q, card) {
+    if (!q || !card) return false;
+    if (q === card) return true;
+    if (card.id && q.id) return q.id === card.id;
+    if (q.description && card.description && stripHtml(q.description) === stripHtml(card.description)) {
+        const qa = String(q.answer ?? '');
+        const ca = String(card.answer ?? '');
+        return !qa || !ca || qa === ca;
+    }
+    return false;
+}
+
 function syncCardToAllQuestions(card, updates = null) {
     if (!card || !Array.isArray(allQuestions)) return;
-    const cardInAll = allQuestions.find(q =>
-        q === card ||
-        (card.id && q.id && q.id === card.id) ||
-        (q.description && card.description && stripHtml(q.description) === stripHtml(card.description))
-    );
+    const cardInAll = allQuestions.find(q => isSameCardIdentity(q, card));
     if (cardInAll && cardInAll !== card) {
         Object.assign(cardInAll, updates || {
             totalReviews: card.totalReviews,
@@ -545,8 +559,7 @@ function getCardDeckName(card) {
     if (!card) return 'Baralho';
     if (card.sourceDeck) return card.sourceDeck;
     if (activeMode === 'exam' && card.deckId) {
-        let examData = {};
-        try { examData = JSON.parse(localStorage.getItem('flashcardsExam')) || {}; } catch(e){}
+        const examData = safeJsonParse(localStorage.getItem('flashcardsExam'), {});
         const found = (examData.decks || []).find(d => d.id === card.deckId);
         if (found && found.name) return found.name;
     }
@@ -690,8 +703,8 @@ function recordMixDeckAiCorrection(card) {
     }
 }
 
-// Helper global para teste rápido de troféu no console
-if (typeof window !== 'undefined') {
+// Helper global para teste rápido de troféu no console (apenas localhost)
+if (typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location?.hostname)) {
     window.testTrophyNotification = (tier = 'ouro', deck = 'Histologia', acc = 90) => {
         showTrophyNotification(tier, deck, acc);
     };
@@ -2389,6 +2402,7 @@ function handleFlowchartSubmit() {
 
         if (!isCorrect && hasWrongBlanks) {
             isAnimating = true;
+            const flowAnimToken = activeAnimationToken;
             triggerHaptic('shake');
             showFeedback(false);
 
@@ -2396,8 +2410,7 @@ function handleFlowchartSubmit() {
             const flowPhase2Delay = isAnimationsEnabled() ? 550 : 0;
             const flowUnlockDelay = isAnimationsEnabled() ? 650 : 0;
             setTimeout(() => {
-                if (!flowchartState.evaluation) {
-                    isAnimating = false;
+                if (flowAnimToken !== activeAnimationToken || !flowchartState.evaluation) {
                     return;
                 }
                 flowchartState.evaluation.revealedBlanks = true;
@@ -2426,7 +2439,9 @@ function handleFlowchartSubmit() {
                 scheduleFlowchartEdgesRedraw();
 
                 setTimeout(() => {
-                    isAnimating = false;
+                    if (flowAnimToken === activeAnimationToken) {
+                        isAnimating = false;
+                    }
                 }, flowUnlockDelay);
             }, flowPhase2Delay);
         } else {
@@ -3341,9 +3356,7 @@ function showDeckCompletionScreen() {
         updateDeckCompletionTip();
 
         // Ensure remaining counter reflects 0 on full deck completion
-        if (questionsLeftDisplay) {
-            questionsLeftDisplay.textContent = '0';
-        }
+        setQuestionsLeftDisplayText('0');
 
         // Unhide completion card holder view
         if (deckCompletionView) {
@@ -3395,15 +3408,14 @@ function restartDeckSession() {
     lastCardTopic = '';
     recentTopics = [];
     updateStreakUI(false);
-    scoreDisplay.textContent = '0';
+    setScoreDisplayText('0');
     if (allQuestions && allQuestions.length > 0) {
         allQuestions.forEach(q => {
             resetCardForNewSession(q);
         });
     }
     if (activeMode === 'exam') {
-        let examData = {};
-        try { examData = JSON.parse(localStorage.getItem('flashcardsExam')) || {}; } catch (e) {}
+        const examData = safeJsonParse(localStorage.getItem('flashcardsExam'), {});
         const enabledDeckIds = new Set((examData.decks || []).filter(d => d.enabled !== false).map(d => d.id));
         const playable = allQuestions.filter(q => isPlayableCard(q) && (!q.deckId || enabledDeckIds.has(q.deckId)));
         questionsPool = shuffleArray(playable);
@@ -3421,9 +3433,11 @@ function restartDeckSession() {
     console.log("[Game] Baralho reiniciado com sucesso. Nova sessão de estatísticas iniciada.");
 }
 
-// Expose completion testing helpers globally
-window.testDeckCompletion = showDeckCompletionScreen;
-window.restartDeckSession = restartDeckSession;
+// Expose completion testing helpers globally only in local dev
+if (typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location?.hostname)) {
+    window.testDeckCompletion = showDeckCompletionScreen;
+    window.restartDeckSession = restartDeckSession;
+}
 
 // --- CORE GAME LOGIC ---
 function loadQuestion() {
@@ -3474,8 +3488,7 @@ function loadQuestion() {
         }
 
         if (activeMode === 'exam') {
-            let examData = {};
-            try { examData = JSON.parse(localStorage.getItem('flashcardsExam')) || {}; } catch (e) {}
+            const examData = safeJsonParse(localStorage.getItem('flashcardsExam'), {});
             const hasDisabledDecks = (examData.decks || []).some(d => d.enabled === false);
             if (hasDisabledDecks && allQuestions.some(isPlayableCard)) {
                 currentQuestion = null;
@@ -3712,7 +3725,7 @@ function loadQuestion() {
         if (imageArrowsAnswerArea) imageArrowsAnswerArea.classList.remove('hidden');
         submitBtn.classList.remove('hidden');
         initImageArrowsInputs();
-    } else if (currentQuestion.type === 'multiple_choice' && currentQuestion.options) {
+    } else if (currentQuestion.type === 'multiple_choice' && Array.isArray(currentQuestion.options) && currentQuestion.options.filter(Boolean).length > 0) {
         mcAnswerArea.classList.remove('hidden');
         submitBtn.classList.add('hidden'); // MCQ submits on click
         renderDynamicMcOptions(currentQuestion.options);
@@ -4149,7 +4162,9 @@ function handleAnkiRating(rating) {
                 return;
             }
 
+            const ankiAnimToken = activeAnimationToken;
             setTimeout(() => {
+                if (ankiAnimToken !== activeAnimationToken) return;
                 animateCardToHeader(() => {
                     updateScoreDisplay();
                     loadQuestion();
@@ -4170,7 +4185,9 @@ function handleAnkiRating(rating) {
             saveGameState();
             console.log(`[Anki] Card mantido para consolidação (${rating}). dueStep:`, currentQuestion.dueStep, "gap:", gap);
             if (isEasy) {
+                const ankiEasyAnimToken = activeAnimationToken;
                 setTimeout(() => {
+                    if (ankiEasyAnimToken !== activeAnimationToken) return;
                     animateCardToBack(() => {
                         loadQuestion();
                     });
@@ -4244,6 +4261,7 @@ function resetVoiceUIState() {
         try { mediaRecorder.stop(); } catch {}
     }
     mediaRecorder = null;
+    activeVoiceRecordingGen++;
     if (mediaStream) {
         try { mediaStream.getTracks().forEach(t => t.stop()); } catch {}
         mediaStream = null;
@@ -4294,6 +4312,8 @@ function blobToBase64(blob) {
     });
 }
 
+let activeVoiceRecordingGen = 0;
+
 async function startVoiceRecording() {
     if (!isUserPro()) {
         openProModal();
@@ -4305,8 +4325,14 @@ async function startVoiceRecording() {
         return;
     }
 
+    const recGen = ++activeVoiceRecordingGen;
     try {
-        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (recGen !== activeVoiceRecordingGen) {
+            try { acquiredStream.getTracks().forEach(track => track.stop()); } catch {}
+            return;
+        }
+        mediaStream = acquiredStream;
 
         recordedMimeType = 'audio/webm';
         if (typeof MediaRecorder !== 'undefined') {
@@ -4514,8 +4540,8 @@ async function finishVoiceRecordingAndSend() {
         if (voiceThinkingMsg) voiceThinkingMsg.classList.add('hidden');
 
         renderVoiceAnswerAndEvaluation({
-            rating: 'good',
-            feedback: 'A conexão com a IA oscilou, mas você pode conferir a resposta do card e avaliar seu aprendizado.',
+            rating: null,
+            feedback: t('voice_eval_connection_fallback'),
             key_points_covered: [],
             key_points_missed: []
         });
@@ -4526,7 +4552,7 @@ async function finishVoiceRecordingAndSend() {
             questionCard.classList.add('voice-border-pulse');
             setTimeout(() => questionCard?.classList.remove('voice-border-pulse'), 1300);
         }
-        lastVoiceRating = 'good';
+        lastVoiceRating = null;
         voiceCardScheduledThisTurn = false;
     } finally {
         isVoiceSubmitting = false;
@@ -4534,6 +4560,7 @@ async function finishVoiceRecordingAndSend() {
 }
 
 async function evaluateVoiceAudioWithGemini({ question, reference, audioBase64, mimeType }) {
+    const feedbackLangLabel = getCurrentLanguage() === 'en-US' ? 'in English' : 'em português';
     const promptInstructions = `
 Você é o avaliador pedagógico de flashcards de alto nível universitário.
 Sua missão é ouvir e avaliar a resposta falada pelo aluno no arquivo de áudio anexado em comparação com a explicação de referência do conceito.
@@ -4547,7 +4574,7 @@ ${reference}
 DIRETRIZES DE AVALIAÇÃO:
 1. Ouça com atenção o arquivo de áudio do estudante.
 2. Avalie a compreensão substantiva e técnica. Não exija palavras idênticas, mas sim a precisão da ideia, mecanismos e termos fundamentais.
-3. Seja construtivo e pedagógico no feedback (2 a 3 frases em português) no campo 'feedback'. Destaque o que o estudante acertou e o que faltou ou pode ser refinado.
+3. Seja construtivo e pedagógico no feedback (2 a 3 frases ${feedbackLangLabel}) no campo 'feedback', e escreva 'key_points_covered' / 'key_points_missed' ${feedbackLangLabel}. Destaque o que o estudante acertou e o que faltou ou pode ser refinado.
 4. Classifique o desempenho seguindo as opções dos cards Anki:
    - "again": Errou conceitos fundamentais, disse algo incoerente, não explicou o conceito pedido ou o áudio estava vazio/inaudível.
    - "hard": Lembrou de parte do conceito, mas com hesitações graves, definições imprecisas ou faltou elemento essencial.
@@ -4571,7 +4598,7 @@ DIRETRIZES DE AVALIAÇÃO:
                         },
                         feedback: {
                             type: "STRING",
-                            description: "Feedback pedagógico claro e construtivo em português."
+                            description: `Feedback pedagógico claro e construtivo ${feedbackLangLabel}.`
                         },
                         key_points_covered: {
                             type: "ARRAY",
@@ -4724,7 +4751,7 @@ function renderVoiceAnswerAndEvaluation(evaluation) {
     }
 
     // Highlight selected rating button in evaluated controls
-    highlightVoiceRatingButton(evaluation.rating || 'good');
+    highlightVoiceRatingButton(evaluation.rating || null);
 
     // Hide recording mic container to eliminate dead whitespace, reveal answers and rating controls
     if (voiceMicContainer) voiceMicContainer.classList.add('hidden');
@@ -4862,7 +4889,12 @@ function handleVoiceRating(rating, autoAdvance = true) {
 function advanceFromVoiceCard() {
     if (isAnimating) return;
     if (!voiceCardScheduledThisTurn && currentQuestion && (currentQuestion.type === 'voice' || currentQuestion.type === 'anki')) {
-        applyVoiceCardSchedule(lastVoiceRating || 'good');
+        if (!lastVoiceRating) {
+            showNotificationPill(t('voice_select_rating_prompt'), 'voice_explain.svg', true);
+            triggerHaptic('shake');
+            return;
+        }
+        applyVoiceCardSchedule(lastVoiceRating);
     }
     if (questionsPool.length === 0) {
         clearBalls();
@@ -4871,20 +4903,32 @@ function advanceFromVoiceCard() {
         return;
     }
 
+    const voiceAnimToken = activeAnimationToken;
+    const wasGraduated = (lastVoiceRating === 'easy' || lastVoiceRating === 'good') && currentQuestion && !questionsPool.includes(currentQuestion);
+
     if (lastVoiceRating === 'easy' || lastVoiceRating === 'good') {
         createBall(true);
         triggerHaptic('correct');
         playFeedbackSound('correct');
         setTimeout(() => {
-            animateCardToBack(() => {
-                loadQuestion();
-            });
+            if (voiceAnimToken !== activeAnimationToken) return;
+            if (wasGraduated) {
+                animateCardToHeader(() => {
+                    updateScoreDisplay();
+                    loadQuestion();
+                });
+            } else {
+                animateCardToBack(() => {
+                    loadQuestion();
+                });
+            }
         }, isAnimationsEnabled() ? 300 : 0);
     } else {
         createBall(false);
         triggerHaptic('shake');
         playFeedbackSound('wrong');
         setTimeout(() => {
+            if (voiceAnimToken !== activeAnimationToken) return;
             animateCardToBack(() => {
                 loadQuestion();
             });
@@ -4911,6 +4955,7 @@ let isBeingCorrected = false;
 function resetUI() {
     isOpenSubmitting = false;
     isAnimating = false;
+    activeAnimationToken++;
     isBeingCorrected = false;
     hideHighlightPopup();
     hideDeckCompletionScreen();
@@ -5058,6 +5103,7 @@ function handleFillSubmit() {
             showFeedback(true);
         } else {
             isAnimating = true;
+            const fillAnimToken = activeAnimationToken;
 
             // Phase 1: Correct boxes turn green immediately; wrong boxes turn red and shake side-to-side for ~500ms
             blankResults.forEach(({ input, isCorrect }) => {
@@ -5079,6 +5125,7 @@ function handleFillSubmit() {
             const fillPhase2Delay = isAnimationsEnabled() ? 550 : 0;
             const fillUnlockDelay = isAnimationsEnabled() ? 650 : 0;
             setTimeout(() => {
+                if (fillAnimToken !== activeAnimationToken) return;
                 let anyPopped = false;
                 blankResults.forEach(({ input, synonyms, expectedVal, isCorrect }) => {
                     if (!isCorrect) {
@@ -5103,7 +5150,9 @@ function handleFillSubmit() {
 
                 // Unlock next navigation once the correction animation completes
                 setTimeout(() => {
-                    isAnimating = false;
+                    if (fillAnimToken === activeAnimationToken) {
+                        isAnimating = false;
+                    }
                 }, fillUnlockDelay);
             }, fillPhase2Delay);
         }
@@ -5183,6 +5232,7 @@ function handleImageArrowsSubmit() {
             showFeedback(true);
         } else {
             isAnimating = true;
+            const arrowsAnimToken = activeAnimationToken;
             arrowResults.forEach(({ input, expectedRaw, synonyms, isCorrect, idx }) => {
                 if (!input) return;
                 input.readOnly = true;
@@ -5206,7 +5256,9 @@ function handleImageArrowsSubmit() {
             showFeedback(false);
 
             setTimeout(() => {
-                isAnimating = false;
+                if (arrowsAnimToken === activeAnimationToken) {
+                    isAnimating = false;
+                }
             }, 500);
         }
     } catch (err) {
@@ -5625,8 +5677,8 @@ function updateFeedbackText() {
             if (currentQuestion.type === 'open_double') {
                 const label1 = currentQuestion.placeholder1 || t('answer_1_label');
                 const label2 = currentQuestion.placeholder2 || t('answer_2_label');
-                const a1 = (currentQuestion.answer || '').replace('/', ' / ');
-                const a2 = (currentQuestion.answer2 || '').replace('/', ' / ');
+                const a1 = String(currentQuestion.answer ?? '').replace('/', ' / ');
+                const a2 = String(currentQuestion.answer2 ?? '').replace('/', ' / ');
 
                 const span1 = document.createElement('span');
                 span1.className = 'text-green-500 font-semibold mt-2 block';
@@ -5647,7 +5699,7 @@ function updateFeedbackText() {
                 feedbackElem.append(span);
                 feedbackElem.classList.remove('hidden');
             } else {
-                const a1 = (currentQuestion.answer || '').replace('/', ' / ');
+                const a1 = String(currentQuestion.answer ?? '').replace('/', ' / ');
                 const span = document.createElement('span');
                 span.className = 'text-green-500 font-semibold mt-2 block';
                 span.textContent = `${t('answer_prefix')}: ${a1}`;
@@ -5713,10 +5765,7 @@ function executeSaveGameState() {
             };
             localStorage.setItem(NOTEBOOK_STORAGE_KEY, encodeStoragePayload(activePayload));
         } else if (activeMode === 'exam') {
-            let examData = {};
-            try {
-                examData = JSON.parse(localStorage.getItem('flashcardsExam')) || {};
-            } catch (err) {}
+            const examData = safeJsonParse(localStorage.getItem('flashcardsExam'), {});
             activePayload = {
                 ...examData,
                 questionsPool: cleanPool,
@@ -5947,7 +5996,7 @@ const AVAILABLE_HEADER_STATS = [
         getSubtitle: () => {
             const status = getPomodoroStatus();
             if (!status || !status.enabled) return t('pomodoro_disabled');
-            const modeNames = { study: t('pomodoro_cycle_focus'), shortBreak: t('pomodoro_short_break'), longBreak: t('pomodoro_long_break') };
+            const modeNames = { study: t('pomodoro_cycle_focus'), break: t('pomodoro_short_break'), shortBreak: t('pomodoro_short_break'), longBreak: t('pomodoro_long_break') };
             const statusName = status.isRunning ? t('active_status') : t('paused');
             return `${modeNames[status.currentMode] || t('pomodoro_cycle_focus')} • ${statusName}`;
         }
@@ -6040,7 +6089,7 @@ function getPinnedHeaderStats(mode = activeMode) {
             saved = localStorage.getItem(LEGACY_HEADER_PINNED_STORAGE_KEY);
         }
         if (saved) {
-            const parsed = JSON.parse(saved);
+            const parsed = safeJsonParse(saved, null);
             if (Array.isArray(parsed) && parsed.length >= MIN_PINNED_STATS && parsed.length <= MAX_PINNED_STATS) {
                 const validIds = AVAILABLE_HEADER_STATS.map(s => s.id);
                 const filtered = parsed.filter(id => validIds.includes(id));
@@ -6127,6 +6176,16 @@ function checkAndCelebrateNotebookDailyGoal(isFromAnsweringCard = false) {
         return; // Já comemorou esta meta hoje
     }
 
+    try {
+        const prefix = 'flashcards_daily_goal_celebrated_';
+        const todayPrefix = `${prefix}${todayStr}_`;
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith(prefix) && !k.startsWith(todayPrefix)) {
+                localStorage.removeItem(k);
+            }
+        }
+    } catch (_) {}
     localStorage.setItem(celebrationKey, 'true');
 
     // Toque animação shimmer rosa, azul claro e verde neon 1x no header e desce confetes
@@ -6467,7 +6526,7 @@ function togglePinStat(statId) {
             return;
         }
         pinnedIds = pinnedIds.filter(id => id !== statId);
-        triggerHaptic('light');
+        triggerHaptic('tap');
     } else {
         if (pinnedIds.length >= MAX_PINNED_STATS) {
             showNotificationPill(t('pinned_stat_max_toast'), 'pinned.svg', true);
@@ -6594,13 +6653,25 @@ async function checkAnswerWithAi(questionObj, actualAnswer, ballIdx) {
             setBallColor(ballIdx, 'rgba(250, 204, 21, 0.8)'); // Amarelo/Dourado para correção IA
             restoreStreakAfterAiCorrection();
 
-            // Reverte a penalização inicial e ajusta métricas do cartão
-            questionObj.wrongCount = Math.max(0, (questionObj.wrongCount || 1) - 1);
-            questionObj.correctStreak = (questionObj.correctStreak || 0) + 1;
-            revertNormalCardErrorOnAiCorrection(questionObj);
-            syncCardToAllQuestions(questionObj);
-
-            const shouldRemove = shouldGraduateCard(questionObj);
+            let shouldRemove = false;
+            if (activeMode === 'notebook') {
+                const schedule = calculateNotebookNextSchedule({
+                    card: questionObj,
+                    quality: 'good',
+                    currentStep,
+                    poolSize: questionsPool.length
+                });
+                Object.assign(questionObj, schedule);
+                syncCardToAllQuestions(questionObj, schedule);
+                saveGameState();
+            } else {
+                // Reverte a penalização inicial e ajusta métricas do cartão (Normal / Exam)
+                questionObj.wrongCount = Math.max(0, (questionObj.wrongCount || 1) - 1);
+                questionObj.correctStreak = (questionObj.correctStreak || 0) + 1;
+                revertNormalCardErrorOnAiCorrection(questionObj);
+                syncCardToAllQuestions(questionObj);
+                shouldRemove = shouldGraduateCard(questionObj);
+            }
 
             // Registra correção da IA no subsistema de estatísticas
             recordStatsAiCorrection({
@@ -6610,25 +6681,27 @@ async function checkAnswerWithAi(questionObj, actualAnswer, ballIdx) {
             });
             recordMixDeckAiCorrection(questionObj);
 
-            if (shouldRemove) {
-                score++;
-                // Remove da pool se ainda for a mesma questão e salva
-                const idx = questionsPool.findIndex(card => card.description === questionObj.description);
-                if (idx > -1) {
-                    questionsPool.splice(idx, 1);
+            if (activeMode !== 'notebook') {
+                if (shouldRemove) {
+                    score++;
+                    // Remove da pool se ainda for a mesma questão e salva
+                    const idx = questionsPool.findIndex(card => isSameCardIdentity(card, questionObj));
+                    if (idx > -1) {
+                        questionsPool.splice(idx, 1);
+                        saveGameState();
+                    }
+                } else {
+                    // Se for leech card precisando de 2 acertos consecutivos, reagenda com gap proporcional
+                    const gap = calculateProportionalStepGap({
+                        rating: 'good',
+                        card: questionObj,
+                        poolSize: questionsPool.length
+                    });
+                    questionObj.dueStep = currentStep + gap;
+                    syncCardToAllQuestions(questionObj);
                     saveGameState();
+                    console.log("[Algorithm] Card leech corrigido por IA mantido no deck para 2º acerto consecutivo.");
                 }
-            } else {
-                // Se for leech card precisando de 2 acertos consecutivos, reagenda com gap proporcional
-                const gap = calculateProportionalStepGap({
-                    rating: 'good',
-                    card: questionObj,
-                    poolSize: questionsPool.length
-                });
-                questionObj.dueStep = currentStep + gap;
-                syncCardToAllQuestions(questionObj);
-                saveGameState();
-                console.log("[Algorithm] Card leech corrigido por IA mantido no deck para 2º acerto consecutivo.");
             }
 
             delete questionObj.isBeingCorrected;
@@ -6669,7 +6742,7 @@ async function checkAnswerWithAi(questionObj, actualAnswer, ballIdx) {
             } else {
                 // Se o usuário já passou de fase, apenas atualizamos o contador visual
                 updateScoreDisplay();
-                questionsLeftDisplay.textContent = questionsPool.length;
+                setQuestionsLeftDisplayText(questionsPool.length);
                 if (questionsPool.length === 0) {
                     clearBalls();
                     showDeckCompletionScreen();
@@ -7265,21 +7338,22 @@ function persistHighlightedContent(targetField, targetContainer = null) {
     if (!currentQuestion) return;
 
     if (targetField === 'description') {
+        if (currentQuestion.type === 'fill') return;
         const bodyElem = document.getElementById('question-body-text');
+        if (bodyElem?.querySelector('.katex, .fill-blank-input')) return;
         const descHtml = bodyElem ? bodyElem.innerHTML : questionText.innerHTML;
         currentQuestion.description = descHtml;
     } else if (targetField === 'answer') {
         const answerSource = targetContainer || ankiAnswerText;
-        if (answerSource) {
-            currentQuestion.answer = answerSource.innerHTML;
-            if (ankiAnswerText && answerSource !== ankiAnswerText) {
-                ankiAnswerText.innerHTML = currentQuestion.answer;
-            }
+        if (!answerSource || answerSource.querySelector('.katex')) return;
+        currentQuestion.answer = answerSource.innerHTML;
+        if (ankiAnswerText && answerSource !== ankiAnswerText) {
+            ankiAnswerText.innerHTML = currentQuestion.answer;
         }
     }
 
     // Update reference in allQuestions
-    const cardInAll = allQuestions.find(q => q === currentQuestion || (q.description && stripHtml(q.description) === stripHtml(currentQuestion.description)));
+    const cardInAll = allQuestions.find(q => isSameCardIdentity(q, currentQuestion));
     if (cardInAll) {
         cardInAll.description = currentQuestion.description;
         if (currentQuestion.answer) cardInAll.answer = currentQuestion.answer;
@@ -7287,7 +7361,7 @@ function persistHighlightedContent(targetField, targetContainer = null) {
 
     // If active mode is notebook, sync to normal deck in storage
     if (activeMode === 'notebook') {
-        const normalData = JSON.parse(localStorage.getItem('flashcardsSave'));
+        const normalData = safeJsonParse(localStorage.getItem('flashcardsSave'), null);
         if (normalData) {
             const syncArray = (arr) => {
                 if (!arr) return;
@@ -7306,7 +7380,7 @@ function persistHighlightedContent(targetField, targetContainer = null) {
         }
     } else {
         // If normal mode, also sync to notebook if present
-        const notebookData = JSON.parse(localStorage.getItem(NOTEBOOK_STORAGE_KEY));
+        const notebookData = safeJsonParse(localStorage.getItem(NOTEBOOK_STORAGE_KEY), null);
         if (notebookData) {
             const syncArray = (arr) => {
                 if (!arr) return;
@@ -7869,10 +7943,14 @@ if (restartGameBtn) {
             score = 0;
             currentStreak = 0;
             updateStreakUI(false);
-            scoreDisplay.textContent = '0';
+            setScoreDisplayText('0');
+            if (allQuestions && allQuestions.length > 0) {
+                allQuestions.forEach(q => {
+                    resetCardForNewSession(q);
+                });
+            }
             if (activeMode === 'exam') {
-                let examData = {};
-                try { examData = JSON.parse(localStorage.getItem('flashcardsExam')) || {}; } catch (e) {}
+                const examData = safeJsonParse(localStorage.getItem('flashcardsExam'), {});
                 const enabledDeckIds = new Set((examData.decks || []).filter(d => d.enabled !== false).map(d => d.id));
                 const playable = allQuestions.filter(q => isPlayableCard(q) && (!q.deckId || enabledDeckIds.has(q.deckId)));
                 questionsPool = shuffleArray(playable);
@@ -7902,8 +7980,7 @@ if (completionRestartBtn) {
     });
 }
 exportBtn.addEventListener('click', () => {
-    let savedState = null;
-    try { savedState = JSON.parse(localStorage.getItem('flashcardsSave') || '{}'); } catch (e) {}
+    const savedState = safeJsonParse(localStorage.getItem('flashcardsSave'), {});
     const isFreeTrial = Boolean(
         activeMode !== 'notebook' && (
             savedState?.isFreeAiTrial ||
@@ -7927,8 +8004,7 @@ exportBtn.addEventListener('click', () => {
         };
         filename = `caderno_backup.json`;
     } else if (activeMode === 'exam') {
-        let examData = {};
-        try { examData = JSON.parse(localStorage.getItem('flashcardsExam')) || {}; } catch (e) {}
+        const examData = safeJsonParse(localStorage.getItem('flashcardsExam'), {});
         exportData = {
             __flashcards_watermark__: "exam_week_backup_v1",
             deckTitle: "Semana de Provas",
@@ -7942,7 +8018,11 @@ exportBtn.addEventListener('click', () => {
     }
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = encodeURI(url); a.download = filename; a.click();
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 if (menuShareDeckBtn) {
@@ -7992,9 +8072,8 @@ goToEditorBtn.addEventListener('click', () => {
     localStorage.setItem('editing_deck_title', encodeStoragePayload(title));
     localStorage.setItem('editing_deck_mode', activeMode || 'normal');
 
-    let savedState = null;
     const storageKey = activeMode === 'exam' ? 'flashcardsExam' : 'flashcardsSave';
-    try { savedState = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch (e) {}
+    const savedState = safeJsonParse(localStorage.getItem(storageKey), {});
 
     if (activeMode === 'exam') {
         localStorage.setItem('editing_deck_exam_data', encodeStoragePayload(localStorage.getItem('flashcardsExam') || '{}'));
@@ -8573,9 +8652,9 @@ async function updateApiSettingsUI() {
             const res = await generateUserApiKey();
             currentLoadedApiKey = res?.apiKey || null;
             syncSlotsToCloud();
-            showNotificationPill(t('settings_api_key_label') + ' regerada!', 'check.svg');
+            showNotificationPill(t('api_key_regenerated'), 'check.svg');
         } catch (err) {
-            showNotificationPill(err.message || 'Erro ao regerar chave', 'error.svg');
+            showNotificationPill(err.message || t('api_key_regenerate_error'), 'error.svg');
         }
         updateApiSettingsUI();
     });
@@ -8591,9 +8670,9 @@ async function updateApiSettingsUI() {
         try {
             await revokeUserApiKey();
             currentLoadedApiKey = null;
-            showNotificationPill('Chave revogada com sucesso', 'check.svg');
+            showNotificationPill(t('api_key_revoked_success'), 'check.svg');
         } catch (err) {
-            showNotificationPill(err.message || 'Erro ao revogar chave', 'error.svg');
+            showNotificationPill(err.message || t('api_key_revoke_error'), 'error.svg');
         }
         updateApiSettingsUI();
     });
@@ -8609,7 +8688,7 @@ async function updateApiSettingsUI() {
             currentLoadedWebhookUrl = urlVal;
             showNotificationPill(t('webhook_saved_toast'), 'check.svg');
         } catch (err) {
-            showNotificationPill(err.message || 'Erro ao salvar webhook', 'error.svg');
+            showNotificationPill(err.message || t('webhook_save_error'), 'error.svg');
         } finally {
             if (saveBtn) saveBtn.disabled = false;
         }
@@ -8622,7 +8701,7 @@ async function updateApiSettingsUI() {
         const statusSpan = document.getElementById('setting-webhook-status');
         const urlVal = input ? input.value.trim() : '';
         if (!urlVal) {
-            showNotificationPill('Informe a URL do webhook antes de testar', 'warning.svg', true);
+            showNotificationPill(t('webhook_url_required_before_test'), 'warning.svg', true);
             return;
         }
         if (testBtn) {
@@ -8642,7 +8721,7 @@ async function updateApiSettingsUI() {
                 statusSpan.textContent = err.message;
                 statusSpan.className = 'text-[11px] text-red-600 font-semibold';
             }
-            showNotificationPill(err.message || 'Falha no teste de webhook', 'error.svg');
+            showNotificationPill(err.message || t('webhook_test_error'), 'error.svg');
         } finally {
             if (testBtn) {
                 testBtn.disabled = false;
@@ -9250,7 +9329,10 @@ const handleDelete = async () => {
     if (deckCompletionView && !deckCompletionView.classList.contains('hidden')) return false;
     if (!await appConfirm(t('confirm_delete_card_simple'), { variant: 'danger', confirmOnEnter: true })) return;
     allQuestions = allQuestions.filter(q => q !== currentQuestion);
-    questionsPool.splice(currentQuestionIndexInPool, 1);
+    const poolIdx = questionsPool.indexOf(currentQuestion);
+    if (poolIdx > -1) {
+        questionsPool.splice(poolIdx, 1);
+    }
     saveGameState(true);
     syncSlotsToCloud();
     if (questionsPool.length === 0) {
@@ -10031,17 +10113,17 @@ editBtn.addEventListener('click', () => {
 saveEditBtn.addEventListener('click', () => {
     currentQuestion.description = editQuestionInput.value;
 
-    const t = currentQuestion.type || 'open';
-    if (t === 'open') {
+    const cardType = currentQuestion.type || 'open';
+    if (cardType === 'open') {
         currentQuestion.answer = editAnswerInput.value;
-    } else if (t === 'open_double') {
+    } else if (cardType === 'open_double') {
         currentQuestion.answer = editAnswerInput.value;
         currentQuestion.answer2 = editAnswer2Input.value;
-    } else if (t === 'fill') {
+    } else if (cardType === 'fill') {
         const val = editFillAnswerInput ? editFillAnswerInput.value.trim() : '';
         currentQuestion.answer = val;
         currentQuestion.answers = val.split(';').map(s => s.trim()).filter(Boolean);
-    } else if (t === 'anki') {
+    } else if (cardType === 'anki') {
         currentQuestion.answer = editAnkiAnswerInput.value;
         const defaultRespInput = document.getElementById('edit-anki-default-response-input');
         if (defaultRespInput) {
@@ -10058,16 +10140,16 @@ saveEditBtn.addEventListener('click', () => {
             delete currentQuestion.answerImageCrop;
             delete currentQuestion.answerImageArrows;
         }
-    } else if (t === 'voice') {
+    } else if (cardType === 'voice') {
         if (editVoiceAnswerInput) currentQuestion.answer = editVoiceAnswerInput.value.trim();
-    } else if (t === 'multiple_choice') {
+    } else if (cardType === 'multiple_choice') {
         const optInputs = Array.from(document.querySelectorAll('.edit-mc-opt-val'));
         const options = optInputs.map(inp => inp.value.trim()).filter(Boolean);
         const checkedRadio = document.querySelector('input[name="edit-mc-correct"]:checked');
         const correctIdx = checkedRadio ? parseInt(checkedRadio.value) : 0;
         currentQuestion.options = options;
         currentQuestion.answer = optInputs[correctIdx]?.value.trim() || options[0];
-    } else if (t === 'image_arrows') {
+    } else if (cardType === 'image_arrows') {
         const arrowInputs = Array.from(document.querySelectorAll('.edit-arrow-val'));
         arrowInputs.forEach((inp, idx) => {
             if (pendingEditImageArrows[idx]) {
@@ -10076,7 +10158,7 @@ saveEditBtn.addEventListener('click', () => {
         });
         currentQuestion.imageArrows = JSON.parse(JSON.stringify(pendingEditImageArrows));
         currentQuestion.answer = pendingEditImageArrows.map(a => a.label || '').filter(Boolean).join('; ');
-    } else if (t === 'flowchart') {
+    } else if (cardType === 'flowchart') {
         const savedFlow = collectGameEditFlowchartNodes();
         if (savedFlow) {
             currentQuestion.nodes = savedFlow.nodes;
@@ -10120,7 +10202,7 @@ function getBookmarkedCardsSet() {
     try {
         const raw = localStorage.getItem(NOTEBOOK_STORAGE_KEY);
         if (raw) {
-            const notebookState = JSON.parse(raw);
+            const notebookState = safeJsonParse(raw, null);
             if (notebookState && Array.isArray(notebookState.allQuestions)) {
                 for (let i = 0; i < notebookState.allQuestions.length; i++) {
                     const desc = notebookState.allQuestions[i]?.description;
@@ -10163,7 +10245,7 @@ function toggleBookmark() {
     const isBookmarked = isCardBookmarked(currentQuestion);
 
     // Load notebook state
-    let notebookState = JSON.parse(localStorage.getItem(NOTEBOOK_STORAGE_KEY)) || {
+    let notebookState = safeJsonParse(localStorage.getItem(NOTEBOOK_STORAGE_KEY), null) || {
         questionsPool: [], allQuestions: [], score: 0, deckTitle: "Caderno"
     };
 
@@ -10173,7 +10255,7 @@ function toggleBookmark() {
         notebookState.questionsPool = notebookState.questionsPool.filter(q => !isMatchingDesc(q.description, currentQuestion.description));
 
         // Also un-bookmark in normal deck (if present)
-        let normalData = JSON.parse(localStorage.getItem('flashcardsSave'));
+        const normalData = safeJsonParse(localStorage.getItem('flashcardsSave'), null);
         if (normalData) {
             const findAndUnbookmark = (arr) => arr.forEach(q => {
                 if (isMatchingDesc(q.description, currentQuestion.description)) q.bookmarked = false;
@@ -10210,7 +10292,7 @@ function toggleBookmark() {
         // Bookmark: Add to Notebook
         currentQuestion.bookmarked = true;
 
-        const normalData = JSON.parse(localStorage.getItem('flashcardsSave'));
+        const normalData = safeJsonParse(localStorage.getItem('flashcardsSave'), null);
         const sourceDeckTitle = (activeMode === 'exam' && currentQuestion.sourceDeck)
             ? currentQuestion.sourceDeck
             : (normalData ? normalData.deckTitle : "Flashcards");
@@ -10276,14 +10358,11 @@ function openDeckDropdown() {
     deckSelectArrow.classList.add('rotate-180');
     updateDailyStreakUI();
 
-    const normalData = JSON.parse(localStorage.getItem('flashcardsSave'));
+    const normalData = safeJsonParse(localStorage.getItem('flashcardsSave'), null);
     const normalTitle = normalData ? normalData.deckTitle : "Flashcards";
     if (deckItemNormalName) deckItemNormalName.textContent = normalTitle;
 
-    let examData = null;
-    try {
-        examData = JSON.parse(localStorage.getItem('flashcardsExam'));
-    } catch (e) {}
+    const examData = safeJsonParse(localStorage.getItem('flashcardsExam'), null);
     const hasExam = !!(examData && examData.allQuestions && examData.allQuestions.length > 0);
 
     if (deckItemExam) {
@@ -10373,8 +10452,7 @@ function renderExamDecksInDropdown(examData) {
 
 function toggleDeckInExamMix(deckId, enabled) {
     if (activeMode !== 'exam') return;
-    let examData = {};
-    try { examData = JSON.parse(localStorage.getItem('flashcardsExam')) || {}; } catch(e){}
+    const examData = safeJsonParse(localStorage.getItem('flashcardsExam'), {});
     const decks = examData.decks || [];
     const targetDeck = decks.find(d => d.id === deckId);
     if (!targetDeck) return;
@@ -10420,8 +10498,7 @@ function toggleDeckInExamMix(deckId, enabled) {
 
 function removeDeckFromExamMix(deckId) {
     if (activeMode !== 'exam') return;
-    let examData = {};
-    try { examData = JSON.parse(localStorage.getItem('flashcardsExam')) || {}; } catch(e){}
+    const examData = safeJsonParse(localStorage.getItem('flashcardsExam'), {});
     const removedDeck = (examData.decks || []).find(d => d.id === deckId);
     const removedName = removedDeck ? removedDeck.name : '';
     const decks = (examData.decks || []).filter(d => d.id !== deckId);
@@ -10459,24 +10536,17 @@ if (dropdownAddDeckBtn && dropdownAddDeckInput) {
         dropdownAddDeckInput.value = '';
 
         let addedCardsCount = 0;
-        let examData = {};
-        try { examData = JSON.parse(localStorage.getItem('flashcardsExam')) || {}; } catch(e){}
+        const examData = safeJsonParse(localStorage.getItem('flashcardsExam'), {});
         const decks = examData.decks || [];
 
         for (const file of files) {
             if (!file.name.toLowerCase().endsWith('.json')) continue;
             try {
                 const text = await file.text();
-                const parsed = JSON.parse(text);
-                let cards = [];
-                let name = file.name.replace(/\.json$/i, '');
-
-                if (parsed && parsed.__flashcards_watermark__ === "notebook_backup_v1") {
-                    cards = parsed.cards || [];
-                    name = parsed.deckTitle || "Caderno";
-                } else if (Array.isArray(parsed)) {
-                    cards = parsed;
-                }
+                const rawParsed = safeJsonParse(text, null);
+                const payload = parseDeckBackupPayload(rawParsed);
+                const cards = payload.valid ? payload.cards : [];
+                const name = payload.meta?.deckTitle || payload.meta?.title || file.name.replace(/\.json$/i, '');
 
                 if (cards.length > 0) {
                     const newDeckId = generateSecureId('deck');
@@ -10577,7 +10647,7 @@ function switchActiveMode(newMode) {
     const storageKey = newMode === 'notebook'
         ? NOTEBOOK_STORAGE_KEY
         : (newMode === 'exam' ? 'flashcardsExam' : 'flashcardsSave');
-    let data = JSON.parse(localStorage.getItem(storageKey));
+    let data = safeJsonParse(localStorage.getItem(storageKey), null);
 
     if (newMode === 'notebook' && (!data || !data.allQuestions)) {
         data = {
@@ -10627,7 +10697,7 @@ function switchActiveMode(newMode) {
     document.title = data.deckTitle ? `${data.deckTitle} | Flashcards` : "Estudando Flashcards";
 
     clearBalls();
-    scoreDisplay.textContent = newMode === 'notebook' ? notebookReviewsCount : score;
+    setScoreDisplayText(newMode === 'notebook' ? notebookReviewsCount : score);
     updateScoreDisplay();
     updateDailyStreakUI();
     updateMenuButtonsForActiveMode();
@@ -10824,7 +10894,7 @@ async function initGame() {
     const storageKey = activeMode === 'notebook'
         ? NOTEBOOK_STORAGE_KEY
         : (activeMode === 'exam' ? 'flashcardsExam' : 'flashcardsSave');
-    let data = JSON.parse(localStorage.getItem(storageKey));
+    let data = safeJsonParse(localStorage.getItem(storageKey), null);
 
     if (!data) {
         if (examState) activeMode = 'exam';
@@ -10835,7 +10905,7 @@ async function initGame() {
         const fallbackKey = activeMode === 'notebook'
             ? NOTEBOOK_STORAGE_KEY
             : (activeMode === 'exam' ? 'flashcardsExam' : 'flashcardsSave');
-        data = JSON.parse(localStorage.getItem(fallbackKey));
+        data = safeJsonParse(localStorage.getItem(fallbackKey), null);
     }
 
     allQuestions = data.allQuestions || [];
@@ -10876,9 +10946,9 @@ async function initGame() {
     updateDailyStreakUI();
     deckTitle.textContent = data.deckTitle || (activeMode === 'notebook' ? "Caderno" : (activeMode === 'exam' ? "Semana de Provas" : "Flashcards"));
     document.title = data.deckTitle ? `${data.deckTitle} | Flashcards` : "Estudando Flashcards";
-    scoreDisplay.textContent = activeMode === 'notebook' ? notebookReviewsCount : score;
+    setScoreDisplayText(activeMode === 'notebook' ? notebookReviewsCount : score);
 
-    const normalData = JSON.parse(localStorage.getItem('flashcardsSave'));
+    const normalData = safeJsonParse(localStorage.getItem('flashcardsSave'), null);
     if (normalData && deckItemNormalName) {
         deckItemNormalName.textContent = normalData.deckTitle || "Flashcards";
     }
@@ -11115,7 +11185,7 @@ window.addEventListener('flashcards:sync-updated', (event) => {
         if (event.detail?.hasDeckChanges || event.detail?.source === 'realtime-shared-deck') {
             const storageKey = activeMode === 'notebook' ? NOTEBOOK_STORAGE_KEY : (activeMode === 'exam' ? 'flashcardsExam' : 'flashcardsSave');
             try {
-                const freshSaved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+                const freshSaved = safeJsonParse(localStorage.getItem(storageKey), {});
                 if (!freshSaved || !Array.isArray(freshSaved.allQuestions) || freshSaved.allQuestions.length === 0) {
                     // Current deck was deleted on another device: switch to next available slot or go home
                     const slots = getLocalSlots();
@@ -11155,14 +11225,14 @@ window.addEventListener('flashcards:sync-updated', (event) => {
 
                 if (Array.isArray(freshSaved.questionsPool)) {
                     questionsPool = freshSaved.questionsPool
-                        .map(pq => allQuestions.find(aq => aq.description === pq.description) || pq)
+                        .map(pq => allQuestions.find(aq => isSameCardIdentity(aq, pq)) || pq)
                         .filter(isPlayableCard);
                 } else {
                     questionsPool = (allQuestions || []).filter(isPlayableCard);
                 }
 
                 if (currentQuestion) {
-                    const updatedCurrent = allQuestions.find(q => q === currentQuestion || q.description === currentQuestion.description);
+                    const updatedCurrent = allQuestions.find(q => isSameCardIdentity(q, currentQuestion));
                     if (updatedCurrent) {
                         Object.assign(currentQuestion, updatedCurrent);
                         ensureQuestionStructure();

@@ -72,7 +72,16 @@ if (typeof window !== 'undefined') {
             hasPendingDailyStreakFlush = false;
         }
     });
-    window.addEventListener('flashcards:sync-updated', () => {
+    window.addEventListener('flashcards:sync-updated', (e) => {
+        if (e?.detail?.source === 'session-cleared') {
+            if (dailyStreakFlushTimer) {
+                clearTimeout(dailyStreakFlushTimer);
+                dailyStreakFlushTimer = null;
+            }
+            hasPendingDailyStreakFlush = false;
+            cachedDailyStreakData = undefined;
+            return;
+        }
         flushDailyStreakStorage();
         cachedDailyStreakData = undefined;
     });
@@ -129,22 +138,21 @@ export function getTodayDateString(d = new Date()) {
  */
 export function getYesterdayDateString(dateStr = getTodayDateString()) {
     const [y, m, d] = dateStr.split('-').map(Number);
-    const date = new Date(y, m - 1, d);
-    date.setDate(date.getDate() - 1);
-    return getTodayDateString(date);
+    const dt = new Date(Date.UTC(y, m - 1, d - 1));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 }
 
 /**
- * Adiciona N dias a uma data string 'YYYY-MM-DD'.
+ * Adiciona N dias a uma data string 'YYYY-MM-DD' usando aritmética UTC determinística.
  * @param {string} dateStr 
  * @param {number} days 
  * @returns {string}
  */
 export function addDaysToDateString(dateStr, days) {
     const [y, m, d] = dateStr.split('-').map(Number);
-    const date = new Date(y, m - 1, d);
-    date.setDate(date.getDate() + Math.max(1, Math.round(days)));
-    return getTodayDateString(date);
+    const offset = Math.max(0, Math.round(Number(days) || 0));
+    const dt = new Date(Date.UTC(y, m - 1, d + offset));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 }
 
 /**
@@ -204,6 +212,22 @@ export function getDailyStreak() {
         }
 
         const diffDays = diffInDays(today, lastDate);
+        let streakProtectedByFreeze = false;
+
+        if (diffDays <= 0) {
+            // Clock skew / timezone westward shift: keep active streak safely without resetting
+            return {
+                streak,
+                isTodayStudied: diffDays === 0,
+                lastStudiedDate: lastDate,
+                bestStreak,
+                freezesAvailable,
+                frozenDates,
+                goalMetDates,
+                history,
+                streakProtectedByFreeze
+            };
+        }
 
         if (diffDays === 1) {
             // Estudado ontem, streak preservado aguardando o estudo de hoje
@@ -216,7 +240,7 @@ export function getDailyStreak() {
                 frozenDates,
                 goalMetDates,
                 history,
-                streakProtectedByFreeze: false
+                streakProtectedByFreeze
             };
         }
 
@@ -270,11 +294,12 @@ export function getDailyStreak() {
         };
     } catch (e) {
         console.error("[Notebook SRS] Erro ao ler streak diário:", e);
+        const rawFallback = readDailyStreakStorage();
         return {
             streak: 0,
             isTodayStudied: false,
             lastStudiedDate: '',
-            bestStreak: 0,
+            bestStreak: Number(rawFallback?.bestStreak) || 0,
             freezesAvailable: 1,
             frozenDates: [],
             goalMetDates: [],
@@ -336,7 +361,9 @@ export function recordDailyCardAnswered() {
         let freezeAwarded = false;
         let lastFreezeAwardedStreak = Number(data.lastFreezeAwardedStreak) || 0;
 
-        if (diffDays === 1 && current.streak > 0) {
+        if (diffDays < 0 && current.streak > 0) {
+            newStreak = current.streak;
+        } else if (diffDays === 1 && current.streak > 0) {
             newStreak = current.streak + 1;
         } else if (diffDays > 1 && current.streak > 0) {
             const missedCount = diffDays - 1;
@@ -763,6 +790,11 @@ function scheduleWithFSRS({ c, quality, currentStep, poolSize, todayStr, elapsed
     if (!isNewCard && (!Number.isFinite(stability) || stability <= 0 || !Number.isFinite(difficulty))) {
         stability = Math.max(0.5, currentInterval);
         difficulty = clampNumber(11 - ((ease - 1.3) / (3.2 - 1.3)) * 8, 1, 10);
+    } else if (Number.isFinite(difficulty)) {
+        difficulty = clampNumber(difficulty, 1, 10);
+    }
+    if (Number.isFinite(stability) && stability > 0) {
+        stability = Math.max(0.1, stability);
     }
 
     let newS;
@@ -913,6 +945,7 @@ export function calculateNotebookNextSchedule({
     const c = card || {};
     const elapsedDays = computeElapsedDays(c, todayStr);
     const mode = schedulerMode === 'sm2' ? 'sm2' : 'fsrs';
+    const safeDesiredRetention = clampNumber(Number(desiredRetention) || 0.9, 0.7, 0.99);
 
     const result = mode === 'sm2'
         ? scheduleWithImprovedSM2({
@@ -931,7 +964,7 @@ export function calculateNotebookNextSchedule({
             poolSize,
             todayStr,
             elapsedDays,
-            desiredRetention,
+            desiredRetention: safeDesiredRetention,
             applyFuzz
         });
 

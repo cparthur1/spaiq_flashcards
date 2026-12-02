@@ -5,6 +5,7 @@
  */
 
 import { auth, signInWithGoogle, signOutUser, onAuthChange } from './firebase-client.js';
+import { clearUserLocalSessionData } from './slot-manager.js';
 import { isLifetime, isUserPro, openProModal, refreshUserProStatus, getUserProStatus, getCambluTierLabel } from './explore-modal.js';
 import { getSubscriptionDetails, cancelSubscriptionOnly, reactivateSubscription, deleteAccountAndCancelSubscription } from './backend-api.js';
 import { escapeHtml, sanitizeImageUrl, openModalWithMotion, closeModalWithMotion, buildGoogleProChipHtml, buildGoogleProfileAvatarHtml, getAssetUrl } from './utils.js';
@@ -576,9 +577,7 @@ async function renderAccountModalContent() {
 
     try {
       await deleteAccountAndCancelSubscription();
-      localStorage.removeItem('flashcards_deck_slots');
-      localStorage.removeItem('flashcardsSave');
-      localStorage.removeItem('flashcardsActiveMode');
+      clearUserLocalSessionData();
       await signOutUser();
       closeAccountModal();
       await appAlert(t('account_deleted_success'), { variant: 'success' });

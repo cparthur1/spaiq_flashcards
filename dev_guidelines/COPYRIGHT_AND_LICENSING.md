@@ -91,14 +91,15 @@ Small bug fixes (e.g., typos, one-line patches) do not meet the threshold of ori
 
 ## 5. Third-Party Code and License Compatibility
 
-Flashcards AI is licensed under `GPL-2.0-only`. When including third-party code, libraries, or vendored scripts, licenses must be compatible with GPL-2.0.
+Flashcards AI first-party source code is licensed under `GPL-2.0-only`. When including third-party code, libraries, or vendored scripts, licenses and provenance must be tracked explicitly in [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md).
 
 | License | Compatible with GPL-2.0? | Conditions |
 | :--- | :---: | :--- |
 | **MIT / Expat** | ✅ Yes | Retain original MIT license and copyright notice |
 | **BSD-2-Clause / BSD-3-Clause** | ✅ Yes | Retain original BSD license and copyright notice |
 | **ISC** | ✅ Yes | Retain original ISC notice |
-| **Apache 2.0** | ⚠️ Complex | Code strictly under Apache-2.0 has patent clause conflicts with pure GPL-2.0 (though compatible with GPL-3.0). Avoid mixing raw Apache-2.0 code directly into GPLv2 source files unless dual-licensed. |
+| **MPL-2.0 (or MPL-2.0/Apache-2.0 dual)** | ⚠️ Review | Permissible when distributed cleanly as unmodified third-party library artifacts with notices preserved (note: MPL-2.0 Sec. 3.3 secondary license rules differ for `GPL-2.0-only` vs `GPL-2.0-or-later`) |
+| **Apache 2.0** | ⚠️ Complex | Code strictly under Apache-2.0 has patent clause conflicts with pure `GPL-2.0-only` (though compatible with `GPL-3.0`). Keep unmodified Apache-2.0 browser assets (such as `@material/web` or `pdf.js`) strictly separated in `assets/vendor/` with full notices documented in [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md), or migrate the project license to `GPL-3.0-only` / `GPL-2.0-or-later` or unbundle them before binary/downstream redistribution. |
 | **GPL-2.0-or-later** | ✅ Yes | Compatible |
 | **GPL-3.0-only** | ❌ No | Incompatible with GPL-2.0-only (cannot combine into the same program) |
 | **Proprietary / Closed Source** | ❌ No | Strictly forbidden |

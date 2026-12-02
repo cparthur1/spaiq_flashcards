@@ -19,6 +19,7 @@ Uso:
 
 import sys
 import os
+import hmac
 import json
 import argparse
 import urllib.request
@@ -30,6 +31,7 @@ from datetime import datetime
 DEFAULT_API_URL = "https://flashcards-backend.camblu.workers.dev/api/v1/stats"
 DEFAULT_TRACK_PATH = os.path.expanduser("~/apps/track_progress/data.json")
 MAX_WEBHOOK_BODY_BYTES = 1024 * 1024  # 1 MiB
+WEBHOOK_SECRET = os.environ.get("FLASHCARDS_WEBHOOK_TOKEN", "")
 
 def fetch_flashcards_stats(api_key: str, api_url: str = DEFAULT_API_URL, date_str: str = None) -> dict:
     parsed = urllib.parse.urlparse(api_url)
@@ -107,8 +109,9 @@ def update_track_progress_data(data_path: str, stats: dict, force_mark: bool = F
         except Exception:
             pass
 
-        with open(data_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        with open(data_path + ".tmp", "w", encoding="utf-8") as f_tmp:
+            json.dump(data, f_tmp, ensure_ascii=False, indent=2)
+        os.replace(data_path + ".tmp", data_path)
 
     return (updated_count, total_flashcard_todos)
 
@@ -130,9 +133,31 @@ def print_stats_summary(stats: dict):
     print(f" Histórico 14d (Tempo): {stats.get('past_14_days_time', 'N/A')}")
     print("=" * 55 + "\n")
 
-def run_webhook_server(port: int, data_path: str, host: str = "127.0.0.1"):
+def run_webhook_server(port: int, data_path: str, host: str = "127.0.0.1", webhook_token: str = WEBHOOK_SECRET):
     class WebhookHandler(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
+            origin = self.headers.get("Origin")
+            if origin:
+                parsed_origin = urllib.parse.urlparse(origin)
+                if parsed_origin.hostname not in ("localhost", "127.0.0.1"):
+                    self.send_response(403)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": "forbidden_origin"}).encode("utf-8"))
+                    return
+
+            if webhook_token:
+                supplied = self.headers.get("X-Webhook-Token", "")
+                auth_header = self.headers.get("Authorization", "")
+                if not supplied and auth_header.startswith("Bearer "):
+                    supplied = auth_header[7:].strip()
+                if not supplied or not hmac.compare_digest(supplied, webhook_token):
+                    self.send_response(401)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": "unauthorized"}).encode("utf-8"))
+                    return
+
             try:
                 length = int(self.headers.get("Content-Length", 0))
             except ValueError:
@@ -147,6 +172,13 @@ def run_webhook_server(port: int, data_path: str, host: str = "127.0.0.1"):
             try:
                 payload = json.loads(raw_body)
             except Exception:
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"error": "invalid_json"}).encode("utf-8"))
+                return
+
+            if not isinstance(payload, dict):
                 payload = {}
 
             event = payload.get("event") or self.headers.get("X-Spaiq-Event", "unknown")
@@ -170,6 +202,8 @@ def run_webhook_server(port: int, data_path: str, host: str = "127.0.0.1"):
     httpd = http.server.HTTPServer(server_address, WebhookHandler)
     print(f"\n🚀 Servidor de Webhook Spaiq Flashcards ativo na porta {port}!")
     print(f"👉 URL para configurar no Spaiq Flashcards: http://localhost:{port}/webhook")
+    if not webhook_token:
+        print("ℹ️ Dica: defina --webhook-token ou FLASHCARDS_WEBHOOK_TOKEN para exigir autenticação local.")
     print("Aguardando eventos de meta diária batida (Pressione Ctrl+C para encerrar)...\n")
     try:
         httpd.serve_forever()
@@ -184,12 +218,13 @@ def main():
     parser.add_argument("--track-path", default=DEFAULT_TRACK_PATH, help="Caminho para o data.json do track_progress")
     parser.add_argument("--listen", type=int, help="Inicia o servidor receptor de Webhook na porta indicada (ex: 5050)")
     parser.add_argument("--host", default="127.0.0.1", help="Endereço IP para escutar o servidor de Webhook (padrão: 127.0.0.1)")
+    parser.add_argument("--webhook-token", default=WEBHOOK_SECRET, help="Token opcional exigido via X-Webhook-Token ou Bearer ao receber webhooks")
 
     args = parser.parse_args()
 
     # Modo 1: Receptor de Webhook
     if args.listen:
-        run_webhook_server(args.listen, args.track_path, args.host)
+        run_webhook_server(args.listen, args.track_path, args.host, args.webhook_token)
         return
 
     # Modo 2: Consulta pontual e sincronização

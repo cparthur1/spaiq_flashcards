@@ -4,24 +4,8 @@
 <head>
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-6JNRDNHL0N"></script>
-    <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-
-      gtag('config', 'G-6JNRDNHL0N');
-    </script>
-    <!-- Event snippet for Website traffic conversion page -->
-    <script>
-      gtag('event', 'conversion', {'send_to': 'AW-956292330/tipVCPvrrtoBEOq5_8cD'});
-    </script>
-    <script>
-      // Early capture of PWA beforeinstallprompt for Android/Chromium
-      window.addEventListener('beforeinstallprompt', (e) => {
-        e.preventDefault();
-        window.deferredPrompt = e;
-      });
-    </script>
+    <script src="../js/gtag-init.js" data-ads-conversion="AW-956292330/tipVCPvrrtoBEOq5_8cD"></script>
+    <script src="../js/pwa-capture.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
     <title data-i18n="app_title">Flashcards - Domine Qualquer Assunto</title>
@@ -63,17 +47,8 @@
     <link rel="stylesheet" href="../assets/fonts/fonts.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <script type="module">
-        import {styles as typescaleStyles} from '../assets/vendor/material-web.bundle.js';
-        if (typescaleStyles?.styleSheet) {
-            try {
-                document.adoptedStyleSheets = [...document.adoptedStyleSheets, typescaleStyles.styleSheet];
-            } catch (e) {
-                console.warn('AdoptedStyleSheets error:', e);
-            }
-        }
-    </script>
-    <link rel="stylesheet" href="../css/style.css?v=7.6">
+    <script type="module" src="../js/typescale-init.js"></script>
+    <link rel="stylesheet" href="../css/style.css?v=7.7">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <script src="../assets/vendor/purify.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous" defer></script>
@@ -1736,57 +1711,8 @@
     <script src="../js/ripple.js" defer></script>
     <script src="../js/game.js?v=7.1" type="module" defer></script>
 
-    <!-- Onboarding Tutorial: Conditionally loaded ONLY for first-time users (Zero overhead for returning players) -->
-    <script>
-        (function() {
-            try {
-                var isForceReplay = sessionStorage.getItem('flashcards_tutorial_force_replay') === 'true';
-                var isCompleted = localStorage.getItem('flashcards_tutorial_completed') === 'true';
-                var activeStep = localStorage.getItem('flashcards_tutorial_step');
-                var isSharedNewUser = sessionStorage.getItem('flashcards_shared_new_user_tutorial') === 'true' ||
-                    activeStep === 'SHARED_ASK' || activeStep === 'SHARED_TEACH';
-
-                if (isCompleted && !isForceReplay && !isSharedNewUser) {
-                    window.replayTutorial = function() {
-                        localStorage.removeItem('flashcards_tutorial_completed');
-                        localStorage.removeItem('flashcards_tutorial_step');
-                        sessionStorage.setItem('flashcards_tutorial_force_replay', 'true');
-                        window.location.href = '../index.html';
-                    };
-                    return;
-                }
-
-                if (!activeStep && !isForceReplay && !isSharedNewUser) {
-                    var hasPlayed = Boolean(
-                        localStorage.getItem('flashcardsSave') ||
-                        localStorage.getItem('flashcardsExam') ||
-                        localStorage.getItem('flashcardsNotebook') ||
-                        localStorage.getItem('flashcardsActiveMode') ||
-                        localStorage.getItem('flashcards_stats') ||
-                        localStorage.getItem('flashcardsStats') ||
-                        localStorage.getItem('flashcards_daily_streak') ||
-                        localStorage.getItem('flashcards_slots_manifest')
-                    );
-                    if (hasPlayed) {
-                        localStorage.setItem('flashcards_tutorial_completed', 'true');
-                        window.replayTutorial = function() {
-                            localStorage.removeItem('flashcards_tutorial_completed');
-                            localStorage.removeItem('flashcards_tutorial_step');
-                            sessionStorage.setItem('flashcards_tutorial_force_replay', 'true');
-                            window.location.href = '../index.html';
-                        };
-                        return;
-                    }
-                }
-
-                var script = document.createElement('script');
-                script.type = 'module';
-                script.src = '../js/tutorial.js';
-                script.defer = true;
-                document.head.appendChild(script);
-            } catch (e) {}
-        })();
-    </script>
+    <!-- Onboarding Tutorial -->
+    <script src="../js/tutorial-bootstrap.js" data-page="game" data-home-href="../index.html" data-tutorial-src="../js/tutorial.js"></script>
 </body>
 
 </html>

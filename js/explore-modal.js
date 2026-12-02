@@ -5,7 +5,7 @@
  * Used across index.html and pages/game.html
  */
 
-import { auth, signInWithGoogle, signOutUser, onAuthChange, getCurrentUserToken } from './firebase-client.js';
+import { auth, signInWithGoogle, onAuthChange, getCurrentUserToken } from './firebase-client.js';
 import {
   getLocalSlots,
   saveLocalSlots,
@@ -190,16 +190,23 @@ export function initExploreModal() {
         window.history.replaceState({}, document.title, cleanUrl.toString());
 
         if (verifyResult?.type === 'extra_deck' || verifyResult?.extraGenerations) {
-          const currentExtras = Number(localStorage.getItem('spaiq_extra_generations') || 0);
-          localStorage.setItem('spaiq_extra_generations', String(currentExtras + 1));
+          let totalExtrasDisplay = Number(localStorage.getItem('spaiq_extra_generations') || 0);
           if (user) {
             await refreshUserProStatus(user, true);
+            totalExtrasDisplay = Number(userProStatus?.extraGenerations ?? totalExtrasDisplay);
+          } else if (verifyResult.paid !== false && !verifyResult.alreadyClaimed) {
+            totalExtrasDisplay += 1;
+            localStorage.setItem('spaiq_extra_generations', String(totalExtrasDisplay));
+          }
+
+          if (verifyResult.alreadyClaimed && !user) {
+            return;
           }
 
           try {
             window.__extraDeckJustPaid = true;
             window.dispatchEvent(new CustomEvent('flashcards:extra-deck-paid', { detail: { verifyResult } }));
-            window.dispatchEvent(new CustomEvent('flashcards:pro-updated', { detail: { extraGenerations: currentExtras + 1 } }));
+            window.dispatchEvent(new CustomEvent('flashcards:pro-updated', { detail: { extraGenerations: totalExtrasDisplay } }));
           } catch (e) {}
 
           const isGeneratePage = typeof window !== 'undefined' && window.location.pathname.includes('generate');
@@ -1178,7 +1185,7 @@ function renderDeckSlots() {
 
     if (!hasData) {
       return `
-        <div class="slot-card-empty border-2 border-dashed border-gray-300 hover:border-blue-500 rounded-2xl p-4 flex flex-col items-center justify-center text-center min-h-[140px] cursor-pointer transition-colors bg-[var(--md-sys-color-surface-container-low)]" onclick="window.flashcardsUploadToSlot(${idx})">
+        <div class="slot-card-empty border-2 border-dashed border-gray-300 hover:border-blue-500 rounded-2xl p-4 flex flex-col items-center justify-center text-center min-h-[140px] cursor-pointer transition-colors bg-[var(--md-sys-color-surface-container-low)]" data-slot-action="upload" data-slot-idx="${idx}">
           <span class="material-symbols-rounded text-3xl text-gray-400 mb-1">add_circle</span>
           <span class="text-xs font-bold text-gray-600">${t('slot_empty', { num: idx + 1 })}</span>
           <span class="text-[10px] text-gray-400 mt-0.5">${t('click_to_load')}</span>
@@ -1206,7 +1213,7 @@ function renderDeckSlots() {
         </div>
 
         <!-- Deck Content / Title -->
-        <div class="cursor-pointer flex-1 my-1" onclick="window.flashcardsOpenSlot(${idx})">
+        <div class="cursor-pointer flex-1 my-1" data-slot-action="open" data-slot-idx="${idx}">
           <h4 class="text-sm font-bold text-gray-900 line-clamp-2 leading-tight" title="${deckNames ? `Mistura: ${deckNames}` : safeTitle}">${safeTitle}</h4>
           <p class="text-xs ${isExam ? 'text-amber-800 font-medium' : 'text-gray-500'} mt-1">${Number(slot.cardCount) || 0} cards${isExam && deckCount > 0 ? ` • ${deckCount} ${t('nav_decks').toLowerCase()}` : ''}</p>
         </div>
@@ -1214,14 +1221,14 @@ function renderDeckSlots() {
         <!-- Action Bar: Edit, Delete & Share -->
         <div class="pt-2 mt-1 border-t border-gray-100 flex items-center justify-between">
           <div class="flex items-center gap-1">
-            <button class="p-1.5 rounded-lg text-[#3b82f7] hover:bg-blue-50 active:bg-blue-100 transition cursor-pointer" title="${t('edit_deck_title')}" onclick="window.flashcardsEditSlot(${idx})">
+            <button type="button" class="p-1.5 rounded-lg text-[#3b82f7] hover:bg-blue-50 active:bg-blue-100 transition cursor-pointer" title="${t('edit_deck_title')}" data-slot-action="edit" data-slot-idx="${idx}">
               <span class="material-symbols-rounded text-lg">edit</span>
             </button>
-            <button class="p-1.5 rounded-lg text-red-500 hover:bg-red-50 active:bg-red-100 transition cursor-pointer" title="${t('delete_from_slot_title')}" onclick="window.flashcardsDeleteSlot(${idx})">
+            <button type="button" class="p-1.5 rounded-lg text-red-500 hover:bg-red-50 active:bg-red-100 transition cursor-pointer" title="${t('delete_from_slot_title')}" data-slot-action="delete" data-slot-idx="${idx}">
               <span class="material-symbols-rounded text-lg">delete</span>
             </button>
           </div>
-          <button class="p-1.5 rounded-lg ${isExam ? 'text-amber-700 hover:bg-amber-50 active:bg-amber-100' : 'text-[#3b82f7] hover:bg-blue-50 active:bg-blue-100'} transition cursor-pointer" title="${t('share_and_pin_title')}" onclick="window.flashcardsShareSlot(${idx})">
+          <button type="button" class="p-1.5 rounded-lg ${isExam ? 'text-amber-700 hover:bg-amber-50 active:bg-amber-100' : 'text-[#3b82f7] hover:bg-blue-50 active:bg-blue-100'} transition cursor-pointer" title="${t('share_and_pin_title')}" data-slot-action="share" data-slot-idx="${idx}">
             <span class="material-symbols-rounded text-lg">share</span>
           </button>
         </div>
@@ -1229,6 +1236,22 @@ function renderDeckSlots() {
       </div>
     `;
   }).join('');
+
+  if (!container.dataset.delegatedBound) {
+    container.dataset.delegatedBound = 'true';
+    container.addEventListener('click', (e) => {
+      const target = e.target.closest('[data-slot-action]');
+      if (!target) return;
+      const action = target.dataset.slotAction;
+      const slotIdx = Number(target.dataset.slotIdx);
+      if (!Number.isInteger(slotIdx)) return;
+      if (action === 'upload') window.flashcardsUploadToSlot?.(slotIdx);
+      else if (action === 'open') window.flashcardsOpenSlot?.(slotIdx);
+      else if (action === 'edit') window.flashcardsEditSlot?.(slotIdx);
+      else if (action === 'delete') window.flashcardsDeleteSlot?.(slotIdx);
+      else if (action === 'share') window.flashcardsShareSlot?.(slotIdx);
+    });
+  }
 }
 
 /**
@@ -1237,6 +1260,20 @@ function renderDeckSlots() {
 function renderNotebookSlot() {
   const container = document.getElementById('notebook-slot-container');
   if (!container) return;
+
+  const bindNotebookDelegation = () => {
+    if (container.dataset.delegatedBound) return;
+    container.dataset.delegatedBound = 'true';
+    container.addEventListener('click', (e) => {
+      const target = e.target.closest('[data-notebook-action]');
+      if (!target) return;
+      const action = target.dataset.notebookAction;
+      if (action === 'import') window.flashcardsImportNotebookBackup?.();
+      else if (action === 'open') window.flashcardsOpenNotebook?.();
+      else if (action === 'share') window.flashcardsShareNotebook?.();
+      else if (action === 'clear') window.flashcardsClearNotebook?.();
+    });
+  };
 
   const notebook = getNotebookSlotData();
   const hasCards = notebook.cardCount > 0;
@@ -1253,18 +1290,19 @@ function renderNotebookSlot() {
             <p class="text-xs text-gray-400">${t('notebook_empty_info')}</p>
           </div>
         </div>
-        <button id="import-notebook-btn" class="p-2 sm:px-3 sm:py-1.5 rounded-xl text-blue-600 hover:bg-blue-50 active:bg-blue-100 transition flex items-center gap-1.5 text-xs font-semibold cursor-pointer" title="${t('import_notebook_backup_title')}" onclick="window.flashcardsImportNotebookBackup()">
+        <button type="button" id="import-notebook-btn" class="p-2 sm:px-3 sm:py-1.5 rounded-xl text-blue-600 hover:bg-blue-50 active:bg-blue-100 transition flex items-center gap-1.5 text-xs font-semibold cursor-pointer" title="${t('import_notebook_backup_title')}" data-notebook-action="import">
           <span class="material-symbols-rounded text-lg">file_upload</span>
           <span class="hidden sm:inline">${t('import_backup_btn')}</span>
         </button>
       </div>
     `;
+    bindNotebookDelegation();
     return;
   }
 
   container.innerHTML = `
     <div class="bg-white border border-blue-200 rounded-2xl p-4 flex items-center justify-between shadow-sm hover:shadow-md transition">
-      <div class="flex items-center gap-3 min-w-0 cursor-pointer flex-1" onclick="window.flashcardsOpenNotebook()">
+      <div class="flex items-center gap-3 min-w-0 cursor-pointer flex-1" data-notebook-action="open">
         <div class="w-11 h-11 rounded-xl bg-blue-100 flex items-center justify-center text-blue-600 flex-shrink-0">
           <span class="material-symbols-rounded text-2xl">bookmark</span>
         </div>
@@ -1276,18 +1314,19 @@ function renderNotebookSlot() {
 
       <!-- Action Bar: Import, Share, Delete -->
       <div class="flex items-center gap-1 flex-shrink-0">
-        <button class="p-2 rounded-xl text-blue-600 hover:bg-blue-50 active:bg-blue-100 transition cursor-pointer" title="${t('import_notebook_backup_title')}" onclick="window.flashcardsImportNotebookBackup()">
+        <button type="button" class="p-2 rounded-xl text-blue-600 hover:bg-blue-50 active:bg-blue-100 transition cursor-pointer" title="${t('import_notebook_backup_title')}" data-notebook-action="import">
           <span class="material-symbols-rounded text-xl">file_upload</span>
         </button>
-        <button class="p-2 rounded-xl text-blue-600 hover:bg-blue-50 active:bg-blue-100 transition cursor-pointer" title="${t('share_notebook_title')}" onclick="window.flashcardsShareNotebook()">
+        <button type="button" class="p-2 rounded-xl text-blue-600 hover:bg-blue-50 active:bg-blue-100 transition cursor-pointer" title="${t('share_notebook_title')}" data-notebook-action="share">
           <span class="material-symbols-rounded text-xl">share</span>
         </button>
-        <button class="p-2 rounded-xl text-red-500 hover:bg-red-50 active:bg-red-100 transition cursor-pointer" title="${t('clear_notebook_title')}" onclick="window.flashcardsClearNotebook()">
+        <button type="button" class="p-2 rounded-xl text-red-500 hover:bg-red-50 active:bg-red-100 transition cursor-pointer" title="${t('clear_notebook_title')}" data-notebook-action="clear">
           <span class="material-symbols-rounded text-xl">delete</span>
         </button>
       </div>
     </div>
   `;
+  bindNotebookDelegation();
 }
 
 // Global window actions for inline onclick triggers

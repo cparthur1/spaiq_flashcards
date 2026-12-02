@@ -71,10 +71,10 @@ export function showIosInstallModal() {
   const assetsRoot = getAssetsRoot();
   const modal = document.createElement('div');
   modal.id = 'pwa-ios-install-modal';
-  modal.className = 'fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs select-none transition-opacity duration-300 opacity-0';
+  modal.className = 'fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-3 sm:p-4 bg-black/60 select-none transition-opacity duration-200 opacity-0';
 
   modal.innerHTML = `
-    <div class="m3-dialog-card w-full max-w-sm bg-white rounded-3xl p-5 sm:p-6 shadow-2xl border border-gray-200 text-center space-y-4 transform transition-transform duration-300 translate-y-8 sm:translate-y-0 sm:scale-95">
+    <div class="m3-dialog-card w-full max-w-sm bg-white rounded-3xl p-5 sm:p-6 shadow-2xl border border-gray-200 text-center space-y-4 transform transition-transform duration-200 translate-y-8 sm:translate-y-0 sm:scale-95">
       <div class="flex items-center justify-between pb-1 border-b border-gray-100">
         <div class="flex items-center gap-2.5 text-left">
           <div class="w-10 h-10 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center flex-shrink-0">
@@ -96,7 +96,7 @@ export function showIosInstallModal() {
           <div class="w-6 h-6 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center flex-shrink-0">1</div>
           <div class="flex-1 flex items-center gap-1.5 flex-wrap">
             <span class="text-gray-700">${t('pwa_click_label')}</span>
-            <img src="${assetsRoot}assets/img/install_webapp/apple_share.png" onerror="this.onerror=null; this.src='${assetsRoot}assets/img/apple_share.png';" alt="${t('pwa_share_word')}" class="h-6 w-auto inline-block p-0.5 bg-gray-50 rounded border border-gray-200 shadow-2xs align-middle">
+            <img id="pwa-ios-share-icon" src="${assetsRoot}assets/img/install_webapp/apple_share.png" alt="${t('pwa_share_word')}" class="h-6 w-auto inline-block p-0.5 bg-gray-50 rounded border border-gray-200 shadow-2xs align-middle">
             <strong class="text-gray-900 font-semibold">${t('pwa_share_word')}</strong>
           </div>
         </div>
@@ -105,7 +105,7 @@ export function showIosInstallModal() {
         <div class="flex items-center gap-3 p-2.5 bg-white rounded-xl shadow-2xs border border-gray-100">
           <div class="w-6 h-6 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center flex-shrink-0">2</div>
           <div class="flex-1 flex items-center gap-1.5 flex-wrap">
-            <img src="${assetsRoot}assets/img/install_webapp/apple_add.png" onerror="this.onerror=null; this.src='${assetsRoot}assets/img/apple_add.png';" alt="${t('pwa_add_to_home_screen')}" class="h-6 w-auto inline-block p-0.5 bg-gray-50 rounded border border-gray-200 shadow-2xs align-middle">
+            <img id="pwa-ios-add-icon" src="${assetsRoot}assets/img/install_webapp/apple_add.png" alt="${t('pwa_add_to_home_screen')}" class="h-6 w-auto inline-block p-0.5 bg-gray-50 rounded border border-gray-200 shadow-2xs align-middle">
             <strong class="text-gray-900 font-semibold">${t('pwa_add_to_home_screen')}</strong>
           </div>
         </div>
@@ -126,6 +126,13 @@ export function showIosInstallModal() {
   `;
 
   document.body.appendChild(modal);
+
+  modal.querySelector('#pwa-ios-share-icon')?.addEventListener('error', function onShareImgErr() {
+    this.src = `${assetsRoot}assets/img/apple_share.png`;
+  }, { once: true });
+  modal.querySelector('#pwa-ios-add-icon')?.addEventListener('error', function onAddImgErr() {
+    this.src = `${assetsRoot}assets/img/apple_add.png`;
+  }, { once: true });
 
   // Animate in
   requestAnimationFrame(() => {
@@ -161,10 +168,10 @@ export function showAndroidInstallModal() {
 
   const modal = document.createElement('div');
   modal.id = 'pwa-android-install-modal';
-  modal.className = 'fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs select-none transition-opacity duration-300 opacity-0';
+  modal.className = 'fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-3 sm:p-4 bg-black/60 select-none transition-opacity duration-200 opacity-0';
 
   modal.innerHTML = `
-    <div class="m3-dialog-card w-full max-w-sm bg-white rounded-3xl p-5 sm:p-6 shadow-2xl border border-gray-200 text-center space-y-4 transform transition-transform duration-300 translate-y-8 sm:translate-y-0 sm:scale-95">
+    <div class="m3-dialog-card w-full max-w-sm bg-white rounded-3xl p-5 sm:p-6 shadow-2xl border border-gray-200 text-center space-y-4 transform transition-transform duration-200 translate-y-8 sm:translate-y-0 sm:scale-95">
       <div class="flex items-center justify-between pb-1 border-b border-gray-100">
         <div class="flex items-center gap-2.5 text-left">
           <div class="w-10 h-10 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center flex-shrink-0">

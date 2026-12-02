@@ -96,7 +96,7 @@ graph LR
 
     subgraph SHARED["Módulos Transversais & Nuvem"]
         IMG_MODAL["js/image-editor-modal.js (Corte & Setas)"]
-        SLOT_MGR["js/slot-manager.js (10 Slots & Cloud)"]
+        SLOT_MGR["js/slot-manager.js (3 Slots & Cloud Sync)"]
         SHARE_MGR["js/share-manager.js (Compartilhamento)"]
         EXPLORE["js/explore-modal.js (Pro & Comunidade)"]
         BACKEND["js/backend-api.js (Proxy Seguro)"]

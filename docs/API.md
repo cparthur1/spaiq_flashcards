@@ -8,9 +8,9 @@ A **API de Estatísticas do Spaiq Flashcards** permite que assinantes **Flashcar
 ## 1. Visão Geral & Endpoint Base
 
 - **Base URL Oficial:** `https://flashcards-backend.camblu.workers.dev`
-- **Ambiente Local (Desenvolvimento):** `http://localhost:8000`
+- **Ambiente Local (Desenvolvimento):** `http://localhost:8787` (Cloudflare Worker API; o frontend estático roda em `http://localhost:8000`)
 - **Formato de Dados:** JSON (`application/json; charset=utf-8`)
-- **CORS:** Habilitado globalmente (`Access-Control-Allow-Origin: *`) para consumo a partir de navegadores, servidores e aplicativos móveis.
+- **CORS:** Habilitado globalmente (`Access-Control-Allow-Origin: *`) apenas nos endpoints públicos da API de Estatísticas (`/api/v1/stats` e `/api/stats`); os demais endpoints autenticados restringem CORS às origens permitidas.
 
 ---
 

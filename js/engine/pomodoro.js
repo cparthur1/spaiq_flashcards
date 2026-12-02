@@ -20,7 +20,9 @@ const DEFAULT_SETTINGS = {
 let isRunning = false;
 let currentMode = 'study'; // 'study' | 'break' | 'idle'
 let remainingSeconds = DEFAULT_SETTINGS.focusMinutes * 60;
+let targetEndTimeMs = 0;
 let timerInterval = null;
+let sharedPomodoroAudioCtx = null;
 
 // DOM Elements cache
 let pomodoroSwitchEl = null;
@@ -95,6 +97,7 @@ function startStudyCycle() {
     const settings = getPomodoroSettings();
     currentMode = 'study';
     remainingSeconds = settings.focusMinutes * 60;
+    targetEndTimeMs = Date.now() + remainingSeconds * 1000;
     isRunning = true;
 
     hideBreakNotification();
@@ -109,7 +112,7 @@ function startStudyCycle() {
         }
 
         if (currentMode === 'study') {
-            remainingSeconds--;
+            remainingSeconds = Math.max(0, Math.ceil((targetEndTimeMs - Date.now()) / 1000));
             if (remainingSeconds <= 0) {
                 clearInterval(timerInterval);
                 onStudyTimeElapsed();
@@ -154,6 +157,7 @@ export function acceptBreak() {
     const settings = getPomodoroSettings();
     currentMode = 'break';
     remainingSeconds = settings.breakMinutes * 60;
+    targetEndTimeMs = Date.now() + remainingSeconds * 1000;
     isRunning = true;
 
     console.log(`[Pomodoro] Micro-pausa aceita: ${settings.breakMinutes} minutos.`);
@@ -170,7 +174,7 @@ export function acceptBreak() {
         }
 
         if (currentMode === 'break') {
-            remainingSeconds--;
+            remainingSeconds = Math.max(0, Math.ceil((targetEndTimeMs - Date.now()) / 1000));
             updateBreakCountdownDisplay();
 
             if (remainingSeconds <= 0) {
@@ -185,6 +189,7 @@ export function snoozeBreak(minutes = 5) {
     hideBreakNotification();
     currentMode = 'study';
     remainingSeconds = minutes * 60;
+    targetEndTimeMs = Date.now() + remainingSeconds * 1000;
     console.log(`[Pomodoro] Pausa adiada por ${minutes} minutos.`);
     triggerHaptic('tap');
 
@@ -194,7 +199,7 @@ export function snoozeBreak(minutes = 5) {
             stopPomodoro();
             return;
         }
-        remainingSeconds--;
+        remainingSeconds = Math.max(0, Math.ceil((targetEndTimeMs - Date.now()) / 1000));
         if (remainingSeconds <= 0) {
             clearInterval(timerInterval);
             onStudyTimeElapsed();
@@ -207,9 +212,12 @@ function playPomodoroChime() {
     try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;
-        const ctx = new AudioCtx();
+        if (!sharedPomodoroAudioCtx || sharedPomodoroAudioCtx.state === 'closed') {
+            sharedPomodoroAudioCtx = new AudioCtx();
+        }
+        const ctx = sharedPomodoroAudioCtx;
         if (ctx.state === 'suspended') {
-            ctx.resume();
+            ctx.resume().catch(() => {});
         }
         const now = ctx.currentTime;
         // Acorde harmônico ascendente suave: C5 (523Hz), E5 (659Hz), G5 (784Hz), C6 (1046Hz)

@@ -101,7 +101,10 @@ service cloud.firestore {
 
     // Validator: Client sync fields on /users/{userId}
     function isValidClientUserSync(data) {
-      return (!('deckSlots' in data) || (data.deckSlots is list && data.deckSlots.size() <= 10))
+      return !('stats' in data)
+        && !('slots' in data)
+        && !('notebookData' in data)
+        && (!('deckSlots' in data) || (data.deckSlots is list && data.deckSlots.size() <= 10))
         && (!('notebookSlot' in data) || data.notebookSlot == null || data.notebookSlot is map)
         && (!('settings' in data) || data.settings == null || data.settings is map)
         && (!('dailyStreak' in data) || data.dailyStreak == null || data.dailyStreak is map)
@@ -118,6 +121,7 @@ service cloud.firestore {
         ])
         && data.ownerUid is string
         && data.ownerUid == request.auth.uid
+        && data.deckData is map
         && (!('title' in data) || data.title == null || (data.title is string && data.title.size() <= 500))
         && (!('cardCount' in data) || (data.cardCount is number && data.cardCount >= 0 && data.cardCount <= 10000))
         && (!('isFixed' in data) || data.isFixed is bool)
@@ -137,17 +141,26 @@ service cloud.firestore {
         && (!('lastClientSyncId' in data) || data.lastClientSyncId == null || (data.lastClientSyncId is string && data.lastClientSyncId.size() <= 128));
     }
 
-    // Validator: Flashcards shared deck writes (excludes gorit-* namespace)
+    // Validator: Flashcards shared deck writes (verified Google owner only; read remains public by link)
     function isValidFlashcardsShare(shareSlug) {
       return !shareSlug.matches('^gorit-.*')
+        && isGoogleAuth()
+        && shareSlug.size() <= 128
         && request.resource.data.keys().hasOnly([
-          'shareSlug', 'title', 'cardCount', 'deckData',
+          'shareSlug', 'ownerUid', 'title', 'cardCount', 'deckData',
           'deleted', 'deletedAt', 'updatedAt', 'createdAt'
         ])
+        && 'ownerUid' in request.resource.data
+        && request.resource.data.ownerUid is string
+        && request.resource.data.ownerUid == request.auth.uid
         && (!('shareSlug' in request.resource.data) || (request.resource.data.shareSlug is string && request.resource.data.shareSlug == shareSlug))
         && (!('title' in request.resource.data) || (request.resource.data.title is string && request.resource.data.title.size() <= 500))
         && (!('cardCount' in request.resource.data) || (request.resource.data.cardCount is number && request.resource.data.cardCount >= 0 && request.resource.data.cardCount <= 10000))
-        && (!('deleted' in request.resource.data) || request.resource.data.deleted is bool);
+        && (!('deckData' in request.resource.data) || request.resource.data.deckData is map)
+        && (!('deleted' in request.resource.data) || request.resource.data.deleted is bool)
+        && (!('deletedAt' in request.resource.data) || request.resource.data.deletedAt == null || request.resource.data.deletedAt is number)
+        && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt is number)
+        && (!('createdAt' in request.resource.data) || request.resource.data.createdAt is number);
     }
 
     // Validator: Gorit shared subject writes (verified Google owner only)
@@ -188,15 +201,21 @@ service cloud.firestore {
         && data.subjectData.contents.size() <= 500;
     }
 
-    // Shared decks (Flashcards) and shared subjects (Gorit) can be read publicly by anyone with the link.
+    // Shared decks (Flashcards) and shared subjects (Gorit) can be read publicly only by exact share link (no collection listing).
     // Writes are schema-validated and hard deletes are forbidden (soft-delete only for Flashcards).
     match /shares/{shareSlug} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if false;
       allow create: if isValidFlashcardsShare(shareSlug)
         || isValidGoritSubjectShare(shareSlug);
       allow update: if (
           (!('type' in resource.data) || resource.data.type != 'gorit_subject')
+          && isGoogleAuth()
+          && 'ownerUid' in resource.data
+          && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == resource.data.ownerUid
           && isValidFlashcardsShare(shareSlug)
+          && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
         ) || (
           'type' in resource.data
           && resource.data.type == 'gorit_subject'
@@ -211,16 +230,17 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Decks are strictly isolated to their Pro Google ownerUid (unless explicitly marked isShared == true for read)
+    // Decks are strictly isolated to their Pro Google ownerUid (no unauthenticated listing)
     match /decks/{deckId} {
       allow get: if (resource != null && resource.data.isShared == true)
         || (isProGoogleUser() && (resource == null || resource.data.ownerUid == request.auth.uid));
-      allow list: if (resource != null && resource.data.isShared == true)
-        || (isProGoogleUser() && resource.data.ownerUid == request.auth.uid);
+      allow list: if isProGoogleUser() && resource.data.ownerUid == request.auth.uid;
       allow create: if isProGoogleUser()
         && isValidDeckDoc(request.resource.data);
       allow update: if isProGoogleUser()
-        && (!('ownerUid' in resource.data) || resource.data.ownerUid == request.auth.uid)
+        && resource != null
+        && 'ownerUid' in resource.data
+        && resource.data.ownerUid == request.auth.uid
         && isValidDeckDoc(request.resource.data);
       allow delete: if isProGoogleUser()
         && resource.data.ownerUid == request.auth.uid;

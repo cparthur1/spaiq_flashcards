@@ -443,7 +443,13 @@ const DEFAULT_APKG_STRINGS = {
     apkg_image_side_front: 'Pergunta: {name}',
     apkg_image_side_back: 'Resposta: {name}',
     apkg_image_embedded_label: 'imagem incorporada',
-    apkg_image_placeholder: '[Imagem ({name}) — adicione como link no card]'
+    apkg_image_placeholder: '[Imagem ({name}) — adicione como link no card]',
+    apkg_file_too_large: 'O arquivo .apkg excede o limite de tamanho suportado no navegador.',
+    apkg_invalid_db: 'Arquivo .apkg inválido: banco de coleção do Anki não encontrado.',
+    apkg_invalid_sqlite: 'O banco interno do arquivo .apkg não está em formato SQLite válido.',
+    apkg_progress_loading: 'Carregando leitor ZIP e SQLite...',
+    apkg_progress_extracting: 'Descompactando {file}...',
+    apkg_progress_converting: 'Convertendo cards ({current}/{total})...'
 };
 
 function createApkgTranslator(customTranslate) {
@@ -589,15 +595,27 @@ export async function importApkgFile(input, options = {}) {
         if (typeof onProgress === 'function') onProgress(msg);
     };
 
+    const MAX_APKG_BYTES = 100 * 1024 * 1024;
+    const MAX_SQLITE_BYTES = 120 * 1024 * 1024;
+    const MAX_APKG_CARDS = 15000;
+
+    if (typeof File !== 'undefined' && input instanceof Blob && input.size > MAX_APKG_BYTES) {
+        throw new Error(translate('apkg_file_too_large'));
+    }
+
     const arrayBuffer = input instanceof ArrayBuffer
         ? input
         : await input.arrayBuffer();
+
+    if (arrayBuffer.byteLength > MAX_APKG_BYTES) {
+        throw new Error(translate('apkg_file_too_large'));
+    }
 
     const fileName = (typeof File !== 'undefined' && input instanceof File && input.name)
         ? input.name
         : 'anki_deck.apkg';
 
-    report('Carregando leitor ZIP e SQLite...');
+    report(translate('apkg_progress_loading'));
     const JSZipCtor = deps.JSZip || await getJSZipConstructor();
     const SQL = deps.initSqlJs ? await deps.initSqlJs() : await getSqlJsModule();
 
@@ -614,19 +632,31 @@ export async function importApkgFile(input, options = {}) {
     }
 
     if (!dbEntryName) {
-        throw new Error('Arquivo .apkg inválido: banco de coleção do Anki não encontrado.');
+        throw new Error(translate('apkg_invalid_db'));
     }
 
-    report(`Descompactando ${dbEntryName}...`);
-    let dbBytes = await zip.file(dbEntryName).async('uint8array');
+    const zipEntry = zip.file(dbEntryName);
+    const uncompressedMeta = zipEntry?._data?.uncompressedSize;
+    if (typeof uncompressedMeta === 'number' && uncompressedMeta > MAX_SQLITE_BYTES) {
+        throw new Error(translate('apkg_file_too_large'));
+    }
+
+    report(translate('apkg_progress_extracting', { file: dbEntryName }));
+    let dbBytes = await zipEntry.async('uint8array');
+    if (dbBytes.byteLength > MAX_SQLITE_BYTES) {
+        throw new Error(translate('apkg_file_too_large'));
+    }
 
     if (isZstdCompressed(dbBytes)) {
         const zstd = deps.fzstd || await getFzstdDecompressor();
         dbBytes = zstd.decompress(dbBytes);
+        if (!dbBytes || dbBytes.byteLength > MAX_SQLITE_BYTES) {
+            throw new Error(translate('apkg_file_too_large'));
+        }
     }
 
     if (!isSqliteHeader(dbBytes)) {
-        throw new Error('O banco interno do arquivo .apkg não está em formato SQLite válido.');
+        throw new Error(translate('apkg_invalid_sqlite'));
     }
 
     const db = new SQL.Database(dbBytes);
@@ -945,8 +975,12 @@ export async function importApkgFile(input, options = {}) {
             else if (builtCard.type === 'open') stats.openCount += 1;
             else stats.ankiCount += 1;
 
+            if (cards.length >= MAX_APKG_CARDS) {
+                break;
+            }
             if (i > 0 && i % 250 === 0) {
-                report(`Convertendo cards (${i}/${cardRows.length})...`);
+                report(translate('apkg_progress_converting', { current: i, total: cardRows.length }));
+                await new Promise(resolve => setTimeout(resolve, 0));
             }
         }
 

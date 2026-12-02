@@ -28,9 +28,13 @@ const syncOverlay = document.getElementById('sync-overlay');
 const syncDebugLog = document.getElementById('sync-debug-log');
 
 let html5QrCode = null;
+const scriptLoadPromises = new Map();
 
 function loadScript(src, integrity) {
-    return new Promise((resolve, reject) => {
+    if (scriptLoadPromises.has(src)) {
+        return scriptLoadPromises.get(src);
+    }
+    const promise = new Promise((resolve, reject) => {
         if (document.querySelector(`script[src="${src}"]`)) {
             return resolve();
         }
@@ -41,9 +45,15 @@ function loadScript(src, integrity) {
             script.crossOrigin = 'anonymous';
         }
         script.onload = () => resolve();
-        script.onerror = (e) => reject(new Error(`Failed to load ${src}`));
+        script.onerror = () => {
+            scriptLoadPromises.delete(src);
+            script.remove();
+            reject(new Error(`Failed to load ${src}`));
+        };
         document.head.appendChild(script);
     });
+    scriptLoadPromises.set(src, promise);
+    return promise;
 }
 
 export async function ensureQRCode() {
@@ -187,7 +197,7 @@ async function generateQR(stateString) {
     } catch (err) {
         console.error("Falha ao gerar QR:", err);
         if (transferStatus) {
-            transferStatus.textContent = "Erro ao carregar o gerador de QR.";
+            transferStatus.textContent = t('qr_generator_error');
             transferStatus.classList.remove('text-green-600');
             transferStatus.classList.add('text-red-600');
         }
@@ -239,24 +249,41 @@ function onScanSuccess(decodedText) {
 }
 
 async function applyProgress(stateString) {
+    if (typeof stateString !== 'string' || stateString.length === 0 || stateString.length > 32768) {
+        await appAlert(t('invalid_data'), { variant: 'warning' });
+        window.location.search = '';
+        return;
+    }
+
     openWithMotion(syncOverlay);
     logSync(t('reading_optimized_progress'));
 
     try {
         await ensureLZString();
         const decompressed = LZString.decompressFromEncodedURIComponent(stateString);
-        if (!decompressed) throw new Error(t('invalid_data'));
+        if (!decompressed || decompressed.length > 65536) throw new Error(t('invalid_data'));
 
         const progress = JSON.parse(decompressed);
+        if (
+            !progress ||
+            typeof progress !== 'object' ||
+            typeof progress.b !== 'string' ||
+            !/^[01]+$/.test(progress.b) ||
+            !Number.isFinite(Number(progress.s)) ||
+            Number(progress.s) < 0
+        ) {
+            throw new Error(t('invalid_data'));
+        }
         const storageKey = getActiveStorageKey();
         const localDataRaw = localStorage.getItem(storageKey);
         
         if (!localDataRaw) throw new Error(t('open_deck_mobile_first'));
 
         const localData = JSON.parse(localDataRaw);
+        if (!Array.isArray(localData?.allQuestions)) throw new Error(t('invalid_data'));
         
         logSync(t('syncing_bitset'));
-        localData.score = progress.s;
+        localData.score = Math.min(Number(progress.s), localData.allQuestions.length);
         
         // Rebuild pool using the bitset
         const bitset = progress.b;

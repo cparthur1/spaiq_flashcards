@@ -13,6 +13,11 @@ const HAPTIC_STORAGE_KEY = 'flashcardsHapticEnabled';
 
 const HAPTIC_PATTERNS = {
     tap: [10],
+    light: [10],
+    medium: [15],
+    tick: [8],
+    snap: [12],
+    delete: [20, 40, 20],
     correct: [12],
     scorePulse: [15],
     cardFlip: [10],

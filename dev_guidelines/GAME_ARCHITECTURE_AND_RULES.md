@@ -9,7 +9,7 @@
 
 ## 1. Visão Geral da Arquitetura e Ciclo de Vida
 
-O motor de jogo do Flashcards WebApp é centralizado no arquivo [`js/game.js`](file:///home/chief_arthur/Apps/Flashcards/js/game.js) com suporte de módulos auxiliares ([`js/utils.js`](file:///home/chief_arthur/Apps/Flashcards/js/utils.js), [`js/stats-tracker.js`](file:///home/chief_arthur/Apps/Flashcards/js/stats-tracker.js), [`js/stats-ai.js`](file:///home/chief_arthur/Apps/Flashcards/js/stats-ai.js) e [`js/key-manager.js`](file:///home/chief_arthur/Apps/Flashcards/js/key-manager.js)).
+O motor de jogo do Flashcards WebApp é centralizado no arquivo [`js/game.js`](file:///home/chief_arthur/Apps/Flashcards/js/game.js) com suporte de módulos auxiliares ([`js/utils.js`](file:///home/chief_arthur/apps/Flashcards/js/utils.js), [`js/stats-tracker.js`](file:///home/chief_arthur/apps/Flashcards/js/stats-tracker.js), [`js/stats-ai.js`](file:///home/chief_arthur/apps/Flashcards/js/stats-ai.js) e [`js/backend-api.js`](file:///home/chief_arthur/apps/Flashcards/js/backend-api.js)).
 
 ### 1.1 Modos de Jogo
 A aplicação opera em três modos distintos controlados via `activeMode` e sincronizados no `localStorage`:
@@ -265,7 +265,6 @@ Para permitir diagnósticos rápidos de problemas relatados por usuários ou tes
 │   ├── stats-tracker.js                # Gravação de sessões, métricas e histórico local
 │   ├── stats-ai.js                     # Métricas por tópico e agrupamento assistido
 │   ├── utils.js                        # Levenshtein, normalização, KaTeX e rotas
-│   ├── key-manager.js                  # Gerenciador seguro de API Key Gemini
 │   ├── generate.js                     # Criador, editor e importador de baralhos
 │   └── stats.js                        # Renderização do dashboard de estatísticas
 ├── pages/

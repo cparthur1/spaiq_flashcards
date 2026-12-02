@@ -39,7 +39,7 @@ function injectImageEditorModalHtml() {
     const modalWrapper = document.createElement('div');
     modalWrapper.id = 'image-editor-modal-wrapper';
     modalWrapper.innerHTML = `
-        <div id="image-editor-modal" class="hidden fixed inset-0 modal-overlay z-[120] flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm select-none" role="dialog" aria-modal="true" aria-labelledby="img-edit-modal-title">
+        <div id="image-editor-modal" class="hidden fixed inset-0 modal-overlay z-[120] flex items-center justify-center p-2 sm:p-4 bg-black/60 select-none" role="dialog" aria-modal="true" aria-labelledby="img-edit-modal-title">
             <div class="m3-dialog-card w-full max-w-4xl bg-[var(--md-sys-color-surface-container-lowest,#ffffff)] rounded-[28px] shadow-2xl border border-[var(--md-sys-color-outline-variant,#e2e8f0)] overflow-hidden flex flex-col max-h-[94vh]">
                 
                 <!-- HEADER -->

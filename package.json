@@ -7,7 +7,10 @@
   "scripts": {
     "build:css": "tailwindcss -c ./tailwind.config.js -i ./css/tailwind-input.css -o ./css/tailwind.min.css --minify",
     "watch:css": "tailwindcss -c ./tailwind.config.js -i ./css/tailwind-input.css -o ./css/tailwind.min.css --watch",
-    "lint": "/usr/bin/eslint --no-eslintrc --env browser,es2020,worker --parser-options=ecmaVersion:2022,sourceType:module --rule 'no-unused-vars: [\"warn\", {\"args\": \"none\", \"caughtErrors\": \"none\"}]' --rule 'no-dupe-keys: \"error\"' --rule 'no-unreachable: \"error\"' --rule 'no-useless-escape: \"warn\"' --rule 'no-constant-condition: \"warn\"' --rule 'no-useless-return: \"warn\"' js/ worker/src/ sw.js"
+    "lint": "/usr/bin/eslint --no-eslintrc --env browser,es2020,worker,serviceworker --parser-options=ecmaVersion:2022,sourceType:module --global DOMPurify:readonly,marked:readonly,katex:readonly,mammoth:readonly,JSZip:readonly,LZString:readonly,CSS:readonly,globalThis:readonly,Html5Qrcode:readonly,QRCode:readonly,pdfjsLib:readonly,jspdf:readonly --rule 'no-undef: \"error\"' --rule 'no-unused-vars: [\"warn\", {\"args\": \"none\", \"caughtErrors\": \"none\"}]' --rule 'no-dupe-keys: \"error\"' --rule 'no-unreachable: \"error\"' --rule 'no-useless-escape: \"warn\"' --rule 'no-constant-condition: \"warn\"' --rule 'no-useless-return: \"warn\"' --max-warnings=0 js/ worker/src/ sw.js",
+    "test:frontend": "node --test tests/*.test.mjs",
+    "test:worker": "npm --prefix worker test",
+    "test": "npm run test:frontend && npm run test:worker"
   },
   "devDependencies": {
     "tailwindcss": "3.4.17"

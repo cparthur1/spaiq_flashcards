@@ -4,7 +4,8 @@
  * Handles file sharing links and direct deep-linking into shared decks
  */
 
-import { db, doc, getDoc, setDoc, updateDoc, onSnapshot } from './firebase-client.js';
+import { db, auth, signInWithGoogle, doc, getDoc, setDoc, updateDoc, onSnapshot } from './firebase-client.js';
+import { appConfirm } from './dialogs.js';
 import { openDeckInSlots, fixSlot, deleteSlot, getLocalSlots, saveLocalSlots, promptSlotSelectionForReplacement } from './slot-manager.js';
 import { ROUTES, generateSecureId, escapeHtml, encodeStoragePayload } from './utils.js';
 import { t } from './i18n.js';
@@ -100,17 +101,49 @@ function isBrandNewUserBeforeImport() {
  * Automatically sync an edited/updated deck to its shared Firestore document.
  * Debounced to batch rapid card edits or deletions.
  */
+function getSignedInGoogleUser() {
+  const user = auth?.currentUser;
+  if (!user || user.isAnonymous) return null;
+  const hasGoogle = Array.isArray(user.providerData) && user.providerData.some(p => p?.providerId === 'google.com');
+  return (hasGoogle || !user.providerData || user.providerData.length === 0) ? user : null;
+}
+
+async function ensureAuthenticatedShareUser() {
+  const current = getSignedInGoogleUser();
+  if (current) return current;
+
+  const confirmed = await appConfirm(t('share_requires_login_prompt'));
+  if (!confirmed) {
+    const abortErr = new Error('Compartilhamento cancelado pelo usuário');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+
+  const signedIn = await signInWithGoogle();
+  if (!signedIn || signedIn.isAnonymous) {
+    const abortErr = new Error('Compartilhamento cancelado pelo usuário');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+  return signedIn;
+}
+
 export async function syncSharedDeckToFirestore(shareSlug, deckData, title = null, debounceMs = 600) {
   if (!shareSlug || !deckData) return;
+  const ownerUser = getSignedInGoogleUser();
+  if (!ownerUser) return;
 
   const performSync = async () => {
     try {
+      const currentOwner = getSignedInGoogleUser();
+      if (!currentOwner) return;
       const shareDocRef = doc(db, 'shares', shareSlug);
       const cardCount = Array.isArray(deckData.allQuestions)
         ? deckData.allQuestions.length
         : (Array.isArray(deckData.cards) ? deckData.cards.length : (Array.isArray(deckData.questionsPool) ? deckData.questionsPool.length : 0));
 
       const payload = {
+        ownerUid: currentOwner.uid,
         title: title || deckData.deckTitle || 'Baralho Compartilhado',
         cardCount,
         deckData,
@@ -144,23 +177,30 @@ export async function shareDeckToCloud(deckData, deckName = 'Baralho Compartilha
     throw new Error('Baralho vazio não pode ser compartilhado');
   }
 
+  const ownerUser = await ensureAuthenticatedShareUser();
+
   // Dedicated notebook sharing (does not use the 3 deck slots)
   if (deckName === 'Caderno') {
     let shareSlug = localStorage.getItem('flashcards_notebook_share_slug');
+    const isNewNotebookShare = !shareSlug;
     if (!shareSlug) {
       shareSlug = generateSecureId('deck');
     }
 
     const shareDocRef = doc(db, 'shares', shareSlug);
-    await setDoc(shareDocRef, {
+    const notebookPayload = {
       shareSlug,
+      ownerUid: ownerUser.uid,
       title: 'Caderno',
       cardCount: deckData.allQuestions.length,
       deckData,
       deleted: false,
-      updatedAt: Date.now(),
-      createdAt: Date.now()
-    }, { merge: true });
+      updatedAt: Date.now()
+    };
+    if (isNewNotebookShare) {
+      notebookPayload.createdAt = Date.now();
+    }
+    await setDoc(shareDocRef, notebookPayload, { merge: true });
 
     localStorage.setItem('flashcards_notebook_share_slug', shareSlug);
 
@@ -225,6 +265,7 @@ export async function shareDeckToCloud(deckData, deckName = 'Baralho Compartilha
   currentSlots = getLocalSlots();
 
   let shareSlug = currentSlots[targetSlotIndex]?.shareSlug || deckData.shareSlug || null;
+  const isNewShare = !shareSlug;
   if (!shareSlug) {
     shareSlug = generateSecureId('deck');
   }
@@ -257,17 +298,21 @@ export async function shareDeckToCloud(deckData, deckName = 'Baralho Compartilha
   localStorage.removeItem(`flashcards_slot_${targetSlotIndex}_deleted_at`);
   saveLocalSlots(currentSlots);
 
-  // Write/update the Firestore share document
+  // Write/update the Firestore share document (preserve immutable createdAt on updates)
   const shareDocRef = doc(db, 'shares', shareSlug);
-  await setDoc(shareDocRef, {
+  const sharePayload = {
     shareSlug,
+    ownerUid: ownerUser.uid,
     title: deckName,
     cardCount: deckData.allQuestions.length,
     deckData,
     deleted: false,
-    updatedAt: Date.now(),
-    createdAt: Date.now()
-  }, { merge: true });
+    updatedAt: Date.now()
+  };
+  if (isNewShare) {
+    sharePayload.createdAt = Date.now();
+  }
+  await setDoc(shareDocRef, sharePayload, { merge: true });
 
   // Sync to cloud if user is Pro
   try {
@@ -295,6 +340,8 @@ export async function shareDeckToCloud(deckData, deckName = 'Baralho Compartilha
  */
 export async function deleteSharedDeck(shareSlug) {
   if (!shareSlug) return;
+  const ownerUser = getSignedInGoogleUser();
+  if (!ownerUser) return;
   try {
     const shareDocRef = doc(db, 'shares', shareSlug);
     await updateDoc(shareDocRef, {
@@ -642,13 +689,13 @@ export function showShareSuccessDialog({ shareUrl, title = 'Baralho Compartilhad
 
   const dialog = document.createElement('div');
   dialog.id = 'm3-share-dialog';
-  dialog.className = 'fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs transition-opacity duration-200';
+  dialog.className = 'fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-4 bg-black/60 opacity-0 transition-opacity duration-200';
   dialog.setAttribute('role', 'dialog');
   dialog.setAttribute('aria-modal', 'true');
   dialog.setAttribute('aria-labelledby', 'm3-share-dialog-title');
 
   dialog.innerHTML = `
-    <div class="m3-dialog-card w-full max-w-md bg-[var(--md-sys-color-surface-container-lowest,#ffffff)] text-[var(--md-sys-color-on-surface,#1e293b)] rounded-[28px] shadow-2xl border border-[var(--md-sys-color-outline-variant,#cbd5e1)] p-5 sm:p-6 space-y-4 animate-in fade-in zoom-in-95 duration-200 flex flex-col">
+    <div class="m3-dialog-card w-full max-w-md bg-[var(--md-sys-color-surface-container-lowest,#ffffff)] text-[var(--md-sys-color-on-surface,#1e293b)] rounded-[28px] shadow-2xl border border-[var(--md-sys-color-outline-variant,#cbd5e1)] p-5 sm:p-6 space-y-4 transform scale-95 transition-transform duration-200 flex flex-col">
       <!-- Header -->
       <div class="flex items-center gap-3">
         <div class="w-12 h-12 rounded-2xl bg-blue-50 text-[#3b82f7] flex items-center justify-center shrink-0 border border-blue-200/60 shadow-xs">
@@ -698,6 +745,10 @@ export function showShareSuccessDialog({ shareUrl, title = 'Baralho Compartilhad
   `;
 
   document.body.appendChild(dialog);
+  requestAnimationFrame(() => {
+    dialog.classList.remove('opacity-0');
+    dialog.querySelector('.m3-dialog-card')?.classList.remove('scale-95');
+  });
 
   // Copy Action
   const copyBtn = dialog.querySelector('#m3-share-copy-btn');
@@ -731,19 +782,30 @@ export function showShareSuccessDialog({ shareUrl, title = 'Baralho Compartilhad
   copyBtn.addEventListener('click', performCopy);
   urlInput.addEventListener('click', () => urlInput.select());
 
-  // Close handlers
+  // Close handlers with GPU-composited exit & guaranteed keydown cleanup
   const closeBtn = dialog.querySelector('#m3-share-close-btn');
-  const close = () => dialog.remove();
+  let onKeyDown = null;
+  let closing = false;
+  const close = () => {
+    if (closing) return;
+    closing = true;
+    if (onKeyDown) {
+      window.removeEventListener('keydown', onKeyDown);
+      onKeyDown = null;
+    }
+    dialog.classList.add('opacity-0');
+    dialog.querySelector('.m3-dialog-card')?.classList.add('scale-95');
+    setTimeout(() => dialog.remove(), 200);
+  };
 
   closeBtn.addEventListener('click', close);
   dialog.addEventListener('click', (e) => {
     if (e.target === dialog) close();
   });
 
-  const onKeyDown = (e) => {
+  onKeyDown = (e) => {
     if (e.key === 'Escape') {
       close();
-      window.removeEventListener('keydown', onKeyDown);
     }
   };
   window.addEventListener('keydown', onKeyDown);

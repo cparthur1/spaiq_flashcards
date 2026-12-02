@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Arthur <arthur.paludo.c@gmail.com>
  */
 
-const CACHE_NAME = 'flashcards-v15.72'; // Increment version to trigger update
+const CACHE_NAME = 'flashcards-v15.74'; // Increment version to trigger update
 
 const BASE_PATH = self.registration && self.registration.scope 
   ? new URL(self.registration.scope).pathname.replace(/\/$/, '') 
@@ -25,6 +25,8 @@ const RAW_ASSETS = [
   '/assets/fonts/roboto-flex.woff2',
   '/assets/vendor/material-web.bundle.js',
   '/assets/vendor/purify.min.js',
+  '/assets/vendor/pdf.min.js',
+  '/assets/vendor/pdf.worker.min.js',
   '/assets/audio/tutorial_hello.mp3',
   '/assets/audio/tutorial_hey.mp3',
   '/assets/audio/tutorial_listen.mp3',
@@ -66,7 +68,11 @@ const RAW_ASSETS = [
   '/js/stats.js',
   '/js/stats-tracker.js',
   '/js/stats-ai.js',
-  '/js/key-manager.js',
+  '/js/gtag-init.js',
+  '/js/pwa-capture.js',
+  '/js/typescale-init.js',
+  '/js/tutorial-bootstrap.js',
+  '/js/generate-boot.js',
   '/js/ripple.js',
   '/js/utils.js',
   '/js/config.js',
@@ -145,9 +151,9 @@ self.addEventListener('install', (event) => {
           }
         })
       );
+      await self.skipWaiting();
     })
   );
-  self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
@@ -156,9 +162,8 @@ self.addEventListener('activate', (event) => {
       keys.map((key) => {
         if (key !== CACHE_NAME) return caches.delete(key);
       })
-    ))
+    )).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -171,7 +176,7 @@ self.addEventListener('notificationclick', (event) => {
         }
       }
       if (clients.openWindow) {
-        return clients.openWindow('./pages/game.html');
+        return clients.openWindow('/pages/game.html');
       }
     })
   );
@@ -193,7 +198,7 @@ self.addEventListener('push', (event) => {
     badge: `${BASE_PATH}/assets/img/badge.png`,
     tag: data.tag || 'flashcards-push',
     renotify: true,
-    data: data.data || { url: './pages/game.html' }
+    data: data.data || { url: '/pages/game.html' }
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
@@ -206,7 +211,11 @@ const ALLOWED_CDN_HOSTS = new Set([
   'esm.run'
 ]);
 
-const IMMUTABLE_LOCAL_REGEX = /\.(?:woff2?|png|svg|ico|webp|jpg|jpeg)$|\/assets\/vendor\//i;
+const IMMUTABLE_LOCAL_REGEX = /\.(?:woff2?|mp3|png|svg|ico|webp|jpg|jpeg)$|\/assets\/vendor\//i;
+
+function isCacheableResponse(response) {
+  return Boolean(response && response.ok && response.status === 200 && response.type !== 'opaque');
+}
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
@@ -221,9 +230,11 @@ self.addEventListener('fetch', (event) => {
         caches.match(event.request, { ignoreSearch: true }).then((cached) => {
           if (cached) return cached;
           return fetch(event.request).then((response) => {
-            if (response && response.ok) {
+            if (isCacheableResponse(response)) {
               const copy = response.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+              event.waitUntil(
+                caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {})
+              );
             }
             return response;
           });
@@ -236,9 +247,11 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(event.request, { cache: 'no-cache' })
         .then((response) => {
-          if (response && response.ok) {
+          if (isCacheableResponse(response)) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {})
+            );
           }
           return response;
         })
@@ -262,9 +275,11 @@ self.addEventListener('fetch', (event) => {
       caches.match(event.request).then((cached) => {
         if (cached) return cached;
         return fetch(event.request).then((response) => {
-          if (response && (response.ok || response.type === 'opaque')) {
+          if (isCacheableResponse(response)) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {})
+            );
           }
           return response;
         });

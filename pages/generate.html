@@ -4,13 +4,7 @@
 <head>
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-6JNRDNHL0N"></script>
-    <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-
-      gtag('config', 'G-6JNRDNHL0N');
-    </script>
+    <script src="../js/gtag-init.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title data-i18n="generate_page_title">Criar Baralho de Flashcards</title>
@@ -51,7 +45,7 @@
     <!-- Material Design Expressive: Local Fonts & Components -->
     <link rel="stylesheet" href="../assets/fonts/fonts.css">
     <link rel="manifest" href="../manifest.json">
-    <link rel="stylesheet" href="../css/style.css?v=6.6">
+    <link rel="stylesheet" href="../css/style.css?v=7.7">
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <!-- DOMPurify for HTML sanitization -->
     <script src="../assets/vendor/purify.min.js" defer></script>
@@ -61,16 +55,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css" integrity="sha384-GvrOXuhMATgEsSwCs4smul74iXGOixntILdUW9XmUC6+HX0sLNAK3q71HotJqlAn" crossorigin="anonymous">
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js" integrity="sha384-cpW21h6RZv/phavutF+AuVYrr+dA8xD9zs6FwLpaCct6O9ctzYFfFr4dgmgccOTx" crossorigin="anonymous" defer></script>
     <script src="../js/console.js" defer></script>
-    <script type="module">
-        import {styles as typescaleStyles} from '../assets/vendor/material-web.bundle.js';
-        if (typescaleStyles?.styleSheet) {
-            try {
-                document.adoptedStyleSheets = [...document.adoptedStyleSheets, typescaleStyles.styleSheet];
-            } catch (e) {
-                console.warn('AdoptedStyleSheets error:', e);
-            }
-        }
-    </script>
+    <script type="module" src="../js/typescale-init.js"></script>
     <style>
         /* Light mode bot icon invert */
         .light-invert {
@@ -151,35 +136,7 @@
 </head>
 
 <body class="bg-[var(--md-sys-color-background)] text-[var(--md-sys-color-on-background)] min-h-screen px-3.5 sm:px-8 py-4 sm:py-8 flex flex-col items-center overflow-y-auto">
-    <script>
-        (function() {
-            try {
-                if (!localStorage.getItem('editing_deck')) return;
-                var pref = localStorage.getItem('flashcards_language');
-                var lang = (pref === 'en-US' || pref === 'pt-BR') ? pref : ((navigator.language || '').toLowerCase().startsWith('pt') || (navigator.language || '').toLowerCase().startsWith('es') ? 'pt-BR' : 'en-US');
-                var isEn = lang === 'en-US';
-                var loader = document.createElement('div');
-                loader.id = 'shared-deck-loader';
-                loader.className = 'is-visible';
-                loader.setAttribute('role', 'status');
-                loader.setAttribute('aria-live', 'polite');
-                loader.innerHTML =
-                    '<div class="shared-loader-card">' +
-                        '<div class="shared-loader-stack" aria-hidden="true">' +
-                            '<div class="shared-loader-mini-card card-back"></div>' +
-                            '<div class="shared-loader-mini-card card-mid"></div>' +
-                            '<div class="shared-loader-mini-card card-front">' +
-                                '<span class="material-symbols-rounded">style</span>' +
-                            '</div>' +
-                        '</div>' +
-                        '<h2 class="shared-loader-title">' + (isEn ? 'Loading deck...' : 'Carregando deck...') + '</h2>' +
-                        '<p class="shared-loader-subtitle">' + (isEn ? 'Opening the flashcard editor' : 'Abrindo o editor de flashcards') + '</p>' +
-                        '<div class="shared-loader-track" aria-hidden="true"><div class="shared-loader-bar"></div></div>' +
-                    '</div>';
-                document.body.appendChild(loader);
-            } catch (e) {}
-        })();
-    </script>
+    <script src="../js/generate-boot.js"></script>
 
     <!-- VIEW 1: NETFLIX-STYLE CREATION DASHBOARD -->
     <div id="dashboard-view" class="w-full max-w-5xl flex flex-col">
@@ -503,7 +460,7 @@
                                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-sky-100 text-sky-800">(flowchart)</span>
                                     <code class="px-1.5 py-0.5 bg-gray-100 rounded text-gray-700 font-mono text-[11px]">(flowchart) Título : Etapa 1 -&gt; Etapa 2 com {termo} -&gt; Etapa 3</code>
                                 </div>
-                                <p class="text-gray-600 leading-relaxed" data-i18n="tag_desc_flowchart">
+                                <p class="text-gray-600 leading-relaxed" data-i18n-html="tag_desc_flowchart">
                                     Fluxograma (cascatas e fisiopatologias). Separe etapas lineares com -&gt; ou use [1] ... -&gt; 2,3 para ramificações; use {termo} para lacunas opcionais.
                                 </p>
                             </div>
@@ -1490,55 +1447,8 @@
     <script src="../js/ripple.js" defer></script>
     <script type="module" src="../js/generate.js?v=6.0"></script>
 
-    <!-- Onboarding Tutorial: Conditionally loaded ONLY for first-time users (Zero overhead for returning players) -->
-    <script>
-        (function() {
-            try {
-                var isForceReplay = sessionStorage.getItem('flashcards_tutorial_force_replay') === 'true';
-                var isCompleted = localStorage.getItem('flashcards_tutorial_completed') === 'true';
-                var activeStep = localStorage.getItem('flashcards_tutorial_step');
-
-                if (isCompleted && !isForceReplay) {
-                    window.replayTutorial = function() {
-                        localStorage.removeItem('flashcards_tutorial_completed');
-                        localStorage.removeItem('flashcards_tutorial_step');
-                        sessionStorage.setItem('flashcards_tutorial_force_replay', 'true');
-                        window.location.href = '../index.html';
-                    };
-                    return;
-                }
-
-                if (!activeStep && !isForceReplay) {
-                    var hasPlayed = Boolean(
-                        localStorage.getItem('flashcardsSave') ||
-                        localStorage.getItem('flashcardsExam') ||
-                        localStorage.getItem('flashcardsNotebook') ||
-                        localStorage.getItem('flashcardsActiveMode') ||
-                        localStorage.getItem('flashcards_stats') ||
-                        localStorage.getItem('flashcardsStats') ||
-                        localStorage.getItem('flashcards_daily_streak') ||
-                        localStorage.getItem('flashcards_slots_manifest')
-                    );
-                    if (hasPlayed) {
-                        localStorage.setItem('flashcards_tutorial_completed', 'true');
-                        window.replayTutorial = function() {
-                            localStorage.removeItem('flashcards_tutorial_completed');
-                            localStorage.removeItem('flashcards_tutorial_step');
-                            sessionStorage.setItem('flashcards_tutorial_force_replay', 'true');
-                            window.location.href = '../index.html';
-                        };
-                        return;
-                    }
-                }
-
-                var script = document.createElement('script');
-                script.type = 'module';
-                script.src = '../js/tutorial.js';
-                script.defer = true;
-                document.head.appendChild(script);
-            } catch (e) {}
-        })();
-    </script>
+    <!-- Onboarding Tutorial -->
+    <script src="../js/tutorial-bootstrap.js" data-page="generate" data-home-href="../index.html" data-tutorial-src="../js/tutorial.js"></script>
 </body>
 
 </html>

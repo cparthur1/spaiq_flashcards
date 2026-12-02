@@ -1,4 +1,4 @@
-import { sanitizeChatHistory, renderMathAndMarkdown, stripHtml, escapeHtml, sanitizeImageUrl, generateSecureId, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openModalWithMotion, closeModalWithMotion } from './utils.js';
+import { sanitizeChatHistory, renderMathAndMarkdown, stripHtml, escapeHtml, sanitizeImageUrl, compressImageFile, generateSecureId, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openModalWithMotion, closeModalWithMotion } from './utils.js';
 import { initExploreModal, openProModal, openExtraDeckModal, isUserPro, getUserProStatus, refreshUserProStatus } from './explore-modal.js';
 import { onAuthChange, getCurrentUserToken } from './firebase-client.js';
 import { BACKEND_URL } from './backend-api.js';
@@ -80,6 +80,64 @@ const modal21LangChips = document.getElementById('modal-2-1-lang-chips');
 const modal21CustomLangContainer = document.getElementById('modal-2-1-custom-language-container');
 const modal21CustomLangInput = document.getElementById('modal-2-1-custom-language-input');
 let modal21SelectedLanguage = 'Inglês';
+let turnstileScriptPromise = null;
+
+function ensureTurnstileScriptLoaded() {
+    if (typeof window === 'undefined') return Promise.resolve(null);
+    if (window.turnstile && typeof window.turnstile.render === 'function') {
+        return Promise.resolve(window.turnstile);
+    }
+    if (turnstileScriptPromise) return turnstileScriptPromise;
+    turnstileScriptPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.defer = true;
+        script.onload = () => resolve(window.turnstile || null);
+        script.onerror = () => {
+            turnstileScriptPromise = null;
+            reject(new Error('Falha ao carregar desafio Turnstile'));
+        };
+        document.head.appendChild(script);
+    });
+    return turnstileScriptPromise;
+}
+
+async function resolveGuestTurnstileToken() {
+    const siteKey = typeof window !== 'undefined' ? String(window.TURNSTILE_SITE_KEY || '').trim() : '';
+    if (!siteKey) return '';
+    try {
+        const turnstile = await ensureTurnstileScriptLoaded();
+        if (!turnstile || typeof turnstile.render !== 'function') return '';
+        let container = document.getElementById('spaiq-turnstile-container');
+        if (!container) {
+            container = document.createElement('div');
+            container.id = 'spaiq-turnstile-container';
+            container.className = 'hidden';
+            document.body.appendChild(container);
+        }
+        return await new Promise((resolve) => {
+            container.innerHTML = '';
+            const timeoutId = setTimeout(() => resolve(''), 12000);
+            const widgetId = turnstile.render(container, {
+                sitekey: siteKey,
+                size: 'invisible',
+                callback: (token) => {
+                    clearTimeout(timeoutId);
+                    try { turnstile.remove(widgetId); } catch (_) {}
+                    resolve(token || '');
+                },
+                'error-callback': () => {
+                    clearTimeout(timeoutId);
+                    try { turnstile.remove(widgetId); } catch (_) {}
+                    resolve('');
+                }
+            });
+        });
+    } catch {
+        return '';
+    }
+}
 
 function updateModal21LanguageUI() {
     if (!modal21LangContainer) return;
@@ -1341,7 +1399,7 @@ function extractBalancedJsonObjects(text) {
                     try {
                         const parsed = JSON.parse(block);
                         if (parsed && typeof parsed === 'object') {
-                            const arr = parsed.cards || parsed.flashcards || parsed.questoes || parsed.perguntas;
+                            const arr = parsed.cards || parsed.flashcards || parsed.questoes || parsed.perguntas || parsed.deck || parsed.items;
                             if (Array.isArray(arr)) {
                                 for (const item of arr) {
                                     const n = normalizeCard(item);
@@ -1467,13 +1525,28 @@ function hideChatTypingIndicator() {
 }
 
 async function fileToGenerativePart(file) {
-    const base64EncodedDataPromise = new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result.split(',')[1]);
-        reader.readAsDataURL(file);
-    });
+    let sourceBlob = file;
     const ext = getFileExtension(file.name);
     let mime = file.type;
+    if (mime && mime.startsWith('image/') && mime !== 'image/gif' && file.size > 1500000) {
+        try {
+            const compressedDataUrl = await compressImageFile(file, 1600, 0.85);
+            if (compressedDataUrl && compressedDataUrl.startsWith('data:image/')) {
+                const commaIdx = compressedDataUrl.indexOf(',');
+                return {
+                    inlineData: {
+                        data: compressedDataUrl.slice(commaIdx + 1),
+                        mimeType: 'image/jpeg'
+                    }
+                };
+            }
+        } catch (_) {}
+    }
+    const base64EncodedDataPromise = new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || '').split(',')[1] || '');
+        reader.readAsDataURL(sourceBlob);
+    });
     if (!mime || mime === 'application/octet-stream') {
         const mimeMap = {
             'pdf': 'application/pdf',
@@ -2116,21 +2189,27 @@ export function markFreeAiDeckUsed() {
     window.currentDeckIsFreeAiTrial = true;
 }
 
+export function getAvailableExtraGenerations() {
+    const status = getUserProStatus();
+    if (status?.uid) {
+        return Math.max(0, Number(status.extraGenerations) || 0);
+    }
+    const serverExtra = Math.max(0, Number(status?.extraGenerations) || 0);
+    const localExtra = Math.max(0, Number(localStorage.getItem('spaiq_extra_generations') || 0));
+    return Math.max(serverExtra, localExtra);
+}
+
 export function canGenerateWithAi() {
     if (isUserPro()) return true;
     if (!hasUsedFreeAiDeck()) return true;
-    const status = getUserProStatus();
-    const localExtra = Number(localStorage.getItem('spaiq_extra_generations') || 0);
-    return Boolean((status && status.extraGenerations > 0) || localExtra > 0);
+    return getAvailableExtraGenerations() > 0;
 }
 
 function updateProPaywalledUI() {
     initExploreModal();
     const isPro = isUserPro();
     const usedTrial = hasUsedFreeAiDeck();
-    const userStatus = getUserProStatus();
-    const localExtra = Number(localStorage.getItem('spaiq_extra_generations') || 0);
-    const extraGens = Number(userStatus?.extraGenerations || 0) + localExtra;
+    const extraGens = getAvailableExtraGenerations();
     const hasExtra = extraGens > 0;
 
     [cardMode21, cardMode22].forEach(card => {
@@ -2694,6 +2773,7 @@ modal21Files.addEventListener('change', () => {
     if (newlyPicked.length === 0) return;
 
     const merged = [...modal21SelectedFiles];
+    const MAX_TOTAL_UPLOAD_BYTES = 120 * 1024 * 1024;
     for (const f of newlyPicked) {
         if (f.size > MAX_FILE_SIZE) {
             modal21Error.textContent = t('file_exceeds_100mb', { name: f.name });
@@ -2705,6 +2785,12 @@ modal21Files.addEventListener('change', () => {
 
     if (merged.length > 10) {
         modal21Error.textContent = t('file_limit_10_error');
+        return;
+    }
+
+    const totalMergedBytes = merged.reduce((sum, f) => sum + (f.size || 0), 0);
+    if (totalMergedBytes > MAX_TOTAL_UPLOAD_BYTES) {
+        modal21Error.textContent = t('file_total_size_exceeded');
         return;
     }
 
@@ -2953,18 +3039,24 @@ Retorne EXCLUSIVAMENTE o array JSON ([]) contendo os flashcards estruturados con
 
         const token = await getCurrentUserToken().catch(() => null);
         const isTrial = !isUserPro() && !hasUsedFreeAiDeck();
-        const localExtra = Number(localStorage.getItem('spaiq_extra_generations') || 0);
+        const availableExtra = getAvailableExtraGenerations();
 
         if (isTrial) {
             window.currentDeckIsFreeAiTrial = true;
-        } else if (!isUserPro() && hasUsedFreeAiDeck() && localExtra <= 0) {
+        } else if (!isUserPro() && hasUsedFreeAiDeck() && availableExtra <= 0) {
             openExtraDeckModal();
             return;
         }
 
         const reqHeaders = { 'Content-Type': 'application/json' };
+        let guestTurnstileToken = '';
         if (token) {
             reqHeaders['Authorization'] = `Bearer ${token}`;
+        } else {
+            guestTurnstileToken = await resolveGuestTurnstileToken();
+            if (guestTurnstileToken) {
+                reqHeaders['X-Turnstile-Token'] = guestTurnstileToken;
+            }
         }
 
         const res = await fetch(`${BACKEND_URL}/api/ai/generate`, {
@@ -2984,12 +3076,19 @@ Retorne EXCLUSIVAMENTE o array JSON ([]) contendo os flashcards estruturados con
                 stream: true,
                 isNewDeck: true,
                 enableCoverageAudit: true,
-                targetLanguagePrompt
+                targetLanguagePrompt,
+                ...(guestTurnstileToken ? { turnstileToken: guestTurnstileToken } : {})
             })
         });
 
         if (!res.ok) {
             const errData = await res.json().catch(() => ({}));
+            if (errData.error === 'rate_limit_exceeded') {
+                throw new Error(errData.message || t('trial_rate_limit_exceeded'));
+            }
+            if (errData.error === 'turnstile_required' || errData.error === 'turnstile_failed') {
+                throw new Error(errData.message || t('turnstile_verification_failed'));
+            }
             if (errData.error === 'quota_exceeded') {
                 const limitCount = Number(errData.limit) || Number(getUserProStatus()?.monthlyIncluded) || 4;
                 const promptMsg = isUserPro() ? t('alert_pro_monthly_limit', { limit: limitCount }) : t('alert_non_pro_limit');
@@ -3007,17 +3106,18 @@ Retorne EXCLUSIVAMENTE o array JSON ([]) contendo os flashcards estruturados con
         const complementedTopics = streamResult.complementedTopics || [];
 
         if (deckCards.length > 0) {
+            await clearPendingGeneration().catch(() => {});
             if (window.currentDeckIsFreeAiTrial) {
                 markFreeAiDeckUsed();
                 deckCards.forEach(c => { if (c && typeof c === 'object') c.isFreeAiTrial = true; });
                 localStorage.setItem('editing_deck_is_free_trial', 'true');
-            } else if (!isUserPro() && hasUsedFreeAiDeck()) {
+            } else if (!isUserPro() && hasUsedFreeAiDeck() && !getUserProStatus()?.uid) {
                 const updatedExtra = Number(localStorage.getItem('spaiq_extra_generations') || 0);
                 if (updatedExtra > 0) {
                     localStorage.setItem('spaiq_extra_generations', String(Math.max(0, updatedExtra - 1)));
                 }
             }
-            refreshUserProStatus().then(() => updateProPaywalledUI());
+            refreshUserProStatus(null, true).then(() => updateProPaywalledUI());
             finishGeneratingAnimation(true, deckCards.length);
             removeAiChatGeneratingBubble();
             if (complementedCount > 0) {
@@ -3182,11 +3282,11 @@ async function executeAiEnhanceFromDoc(file) {
 
         const token = await getCurrentUserToken().catch(() => null);
         const isTrial = !isUserPro() && !hasUsedFreeAiDeck();
-        const localExtra = Number(localStorage.getItem('spaiq_extra_generations') || 0);
+        const availableExtra = getAvailableExtraGenerations();
 
         if (isTrial) {
             window.currentDeckIsFreeAiTrial = true;
-        } else if (!isUserPro() && hasUsedFreeAiDeck() && localExtra <= 0) {
+        } else if (!isUserPro() && hasUsedFreeAiDeck() && availableExtra <= 0) {
             openExtraDeckModal();
             return;
         }
@@ -3196,8 +3296,14 @@ async function executeAiEnhanceFromDoc(file) {
         addAiChatGeneratingBubble(t('gemini_enhancing_bubble'));
 
         const reqHeaders = { 'Content-Type': 'application/json' };
+        let guestTurnstileToken = '';
         if (token) {
             reqHeaders['Authorization'] = `Bearer ${token}`;
+        } else {
+            guestTurnstileToken = await resolveGuestTurnstileToken();
+            if (guestTurnstileToken) {
+                reqHeaders['X-Turnstile-Token'] = guestTurnstileToken;
+            }
         }
 
         const batchSize = (token && isUserPro()) ? 30 : pendingItems.length;
@@ -3282,7 +3388,8 @@ async function executeAiEnhanceFromDoc(file) {
                     systemInstruction: { parts: [{ text: enhanceSystemInstruction }] },
                     generationConfig: { temperature: 0.5, responseMimeType: "application/json" },
                     stream: true,
-                    isNewDeck: bIdx === 0
+                    isNewDeck: bIdx === 0,
+                    ...((!token && bIdx === 0 && guestTurnstileToken) ? { turnstileToken: guestTurnstileToken } : {})
                 })
             });
 
@@ -3354,17 +3461,18 @@ async function executeAiEnhanceFromDoc(file) {
 
         renderCardsList(true);
         geminiChatSession = { _history: [] };
+        await clearPendingGeneration().catch(() => {});
         if (window.currentDeckIsFreeAiTrial) {
             markFreeAiDeckUsed();
             deckCards.forEach(c => { if (c && typeof c === 'object') c.isFreeAiTrial = true; });
             localStorage.setItem('editing_deck_is_free_trial', 'true');
-        } else if (!isUserPro() && hasUsedFreeAiDeck()) {
+        } else if (!isUserPro() && hasUsedFreeAiDeck() && !getUserProStatus()?.uid) {
             const updatedExtra = Number(localStorage.getItem('spaiq_extra_generations') || 0);
             if (updatedExtra > 0) {
                 localStorage.setItem('spaiq_extra_generations', String(Math.max(0, updatedExtra - 1)));
             }
         }
-        refreshUserProStatus().then(() => updateProPaywalledUI());
+        refreshUserProStatus(null, true).then(() => updateProPaywalledUI());
         finishGeneratingAnimation(true, deckCards.length);
         removeAiChatGeneratingBubble();
         addChatMessage('model', t('doc_enhanced_chat_msg', { count: deckCards.length }));
@@ -3447,10 +3555,11 @@ async function handlePostPaymentGeneration() {
     try {
         const pending = await getPendingGeneration();
         if (pending && pending.files && pending.files.length > 0) {
-            await clearPendingGeneration();
             if (pending.mode === '2.2') {
                 await executeAiEnhanceFromDoc(pending.files[0]);
             } else {
+                modal21SelectedFiles = [...pending.files];
+                renderModal21FilesUI();
                 await executeAiGenerationFromMaterials(
                     pending.files,
                     pending.prompt,
@@ -3518,9 +3627,19 @@ if (useTraditionalTxtBtn) {
     });
 }
 if (retryGeminiBtn) {
-    retryGeminiBtn.addEventListener('click', () => {
+    retryGeminiBtn.addEventListener('click', async () => {
         closeGeminiDownModal();
         if (lastFailedSourceType === 'files') {
+            if (modal21SelectedFiles.length === 0) {
+                const pending = await getPendingGeneration().catch(() => null);
+                if (pending?.files?.length > 0 && pending.mode !== '2.2') {
+                    modal21SelectedFiles = [...pending.files];
+                    if (modal21Prompt && !modal21Prompt.value && pending.prompt) {
+                        modal21Prompt.value = pending.prompt;
+                    }
+                    renderModal21FilesUI();
+                }
+            }
             updateModal21LanguageUI();
             openModalWithMotion(modal21);
         } else if (lastFailedSourceType === 'txt') {

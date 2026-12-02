@@ -141,8 +141,72 @@ export function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+let domPurifyHooksRegistered = false;
+
+function sanitizeInlineStyleValue(styleValue) {
+    if (!styleValue || typeof styleValue !== 'string') return '';
+    // Block CSS behaviors/redressing primitives and external/script url()s inside style attributes
+    const declarations = styleValue.split(';');
+    const safeDecls = [];
+    const forbiddenPropRe = /^(?:position|z-index|inset|inset-inline|inset-block|behavior|-moz-binding|content)$/i;
+    const unsafeValRe = /url\s*\(|expression\s*\(|javascript:|vbscript:|@import/i;
+
+    for (const rawDecl of declarations) {
+        const colonIdx = rawDecl.indexOf(':');
+        if (colonIdx <= 0) continue;
+        const prop = rawDecl.slice(0, colonIdx).trim();
+        const val = rawDecl.slice(colonIdx + 1).trim();
+        if (!prop || !val) continue;
+        if (forbiddenPropRe.test(prop) || unsafeValRe.test(val)) continue;
+        safeDecls.push(`${prop}: ${val}`);
+    }
+    return safeDecls.join('; ');
+}
+
+function ensureDomPurifyHooks() {
+    if (domPurifyHooksRegistered || typeof DOMPurify === 'undefined' || typeof DOMPurify.addHook !== 'function') {
+        return;
+    }
+    domPurifyHooksRegistered = true;
+
+    DOMPurify.addHook('uponSanitizeAttribute', (_node, data) => {
+        if (data.attrName === 'style') {
+            const safeStyle = sanitizeInlineStyleValue(data.attrValue);
+            if (!safeStyle) {
+                data.keepAttr = false;
+            } else {
+                data.attrValue = safeStyle;
+            }
+        }
+    });
+
+    DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+        if (!node || !node.tagName) return;
+        const tag = node.tagName.toUpperCase();
+        if (tag === 'A') {
+            const href = node.getAttribute('href') || '';
+            const trimmedHref = href.trim().toLowerCase();
+            if (trimmedHref && !trimmedHref.startsWith('http://') && !trimmedHref.startsWith('https://') && !trimmedHref.startsWith('#') && !trimmedHref.startsWith('/')) {
+                node.removeAttribute('href');
+            }
+            if (node.getAttribute('target') === '_blank') {
+                node.setAttribute('rel', 'noopener noreferrer');
+            }
+        } else if (tag === 'IMG') {
+            const src = node.getAttribute('src') || '';
+            const safeSrc = sanitizeImageUrl(src);
+            if (!safeSrc) {
+                node.removeAttribute('src');
+            } else {
+                node.setAttribute('src', safeSrc);
+                node.setAttribute('referrerpolicy', 'no-referrer');
+            }
+        }
+    });
+}
+
 /**
- * Sanitiza HTML preservando elementos seguros (MathML, SVG, <mark>).
+ * Sanitiza HTML preservando elementos seguros (MathML, SVG, <mark>) com protecao rigorosa contra XSS e CSS injection.
  * @param {string} html
  * @param {Object} [extraConfig]
  * @returns {string}
@@ -150,8 +214,9 @@ export function escapeHtml(str) {
 export function sanitizeHtml(html, extraConfig = {}) {
     if (!html || typeof html !== 'string') return '';
     if (typeof DOMPurify !== 'undefined' && typeof DOMPurify.sanitize === 'function') {
+        ensureDomPurifyHooks();
         const addTags = ['semantics', 'annotation', 'mark', ...(extraConfig.ADD_TAGS || [])];
-        const addAttr = ['target', 'class', 'style', 'aria-hidden', 'columnspacing', 'columnalign', 'rowspacing', ...(extraConfig.ADD_ATTR || [])];
+        const addAttr = ['target', 'rel', 'referrerpolicy', 'class', 'style', 'aria-hidden', 'columnspacing', 'columnalign', 'rowspacing', ...(extraConfig.ADD_ATTR || [])];
         return DOMPurify.sanitize(html, {
             USE_PROFILES: { html: true, mathMl: true, svg: true },
             ...extraConfig,
@@ -163,8 +228,8 @@ export function sanitizeHtml(html, extraConfig = {}) {
 }
 
 /**
- * Valida e sanitiza URLs de imagens contra esquemas maliciosos (javascript:, etc.).
- * Permite apenas http, https, blob, data:image/ e caminhos relativos seguros de assets.
+ * Valida e sanitiza URLs de imagens contra esquemas maliciosos (javascript:, SVG data URI, etc.).
+ * Permite apenas http, https, blob, data:image/{png,jpeg,jpg,gif,webp,avif,bmp,ico};base64 e caminhos relativos seguros de assets.
  * @param {string} url - URL ou URI da imagem
  * @returns {string} - URL sanitizada ou string vazia se insegura
  */
@@ -172,14 +237,14 @@ export function sanitizeImageUrl(url) {
     if (!url || typeof url !== 'string') return '';
     const trimmed = url.trim();
     const lower = trimmed.toLowerCase();
-    if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:text') || lower.startsWith('data:application')) {
+    if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:image/svg') || lower.startsWith('data:text') || lower.startsWith('data:application')) {
         return '';
     }
     if (
         lower.startsWith('http://') ||
         lower.startsWith('https://') ||
         lower.startsWith('blob:') ||
-        lower.startsWith('data:image/') ||
+        /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|ico);base64,[a-z0-9+/=\s]+$/i.test(trimmed) ||
         /^(?:\.\.?\/)?assets\/[a-zA-Z0-9_./-]+$/.test(trimmed)
     ) {
         return trimmed.replace(/[<"']/g, '');
@@ -658,6 +723,310 @@ export function buildGoogleProfileAvatarHtml({
         : '';
 
     return `<div class="${wrapClasses}">${avatarInner}${ringOverlay}</div>`;
+}
+
+/**
+ * Safely parses JSON returning a fallback on malformed strings.
+ * @param {string|null|undefined} raw
+ * @param {*} [fallback]
+ * @returns {*}
+ */
+export function safeJsonParse(raw, fallback = null) {
+    if (!raw || typeof raw !== 'string') return fallback;
+    try {
+        return JSON.parse(raw);
+    } catch (_) {
+        return fallback;
+    }
+}
+
+/**
+ * Strictly validates 6-digit hex color strings to block SVG/HTML attribute injection.
+ * @param {*} color
+ * @param {string} [fallback]
+ * @returns {string}
+ */
+export function sanitizeHexColor(color, fallback = '#3b82f7') {
+    const str = typeof color === 'string' ? color.trim() : '';
+    return /^#[0-9a-fA-F]{6}$/.test(str) ? str : fallback;
+}
+
+const VALID_CARD_TYPES = new Set([
+    'open',
+    'open_double',
+    'fill',
+    'multiple_choice',
+    'anki',
+    'flowchart',
+    'divisor',
+    'divider',
+    'note'
+]);
+
+/**
+ * Canonical card normalizer shared across deck import, bulk-add, AI generation, and game restore.
+ * Enforces card schema, preserves stable IDs, clears invalid fields, and protects against prototype keys.
+ * @param {*} rawCard
+ * @param {{ index?: number, existingCard?: Object|null, preserveId?: boolean }} [options]
+ * @returns {Object|null}
+ */
+export function normalizeCard(rawCard, { index = 0, existingCard = null, preserveId = true } = {}) {
+    if (!rawCard || typeof rawCard !== 'object' || Array.isArray(rawCard)) return null;
+
+    const rawType = String(rawCard.type || existingCard?.type || 'open').trim().toLowerCase();
+    const type = VALID_CARD_TYPES.has(rawType) ? (rawType === 'divider' ? 'divisor' : rawType) : 'open';
+
+    const existingId = preserveId ? (existingCard?.id || rawCard.id) : null;
+    const id = (typeof existingId === 'string' && existingId.trim()) ? existingId.trim() : generateSecureId(`c${index}`);
+
+    const cleanImage = sanitizeImageUrl(rawCard.image || rawCard.img || '');
+    let cleanArrows = null;
+    if (Array.isArray(rawCard.imageArrows) && rawCard.imageArrows.length > 0) {
+        const sanitizedArrows = rawCard.imageArrows
+            .filter(a => a && typeof a === 'object')
+            .slice(0, 40)
+            .map(a => ({
+                x1: Math.min(100, Math.max(0, Number(a.x1) || 0)),
+                y1: Math.min(100, Math.max(0, Number(a.y1) || 0)),
+                x2: Math.min(100, Math.max(0, Number(a.x2) || 0)),
+                y2: Math.min(100, Math.max(0, Number(a.y2) || 0)),
+                color: sanitizeHexColor(a.color, '#3b82f7')
+            }));
+        if (sanitizedArrows.length > 0) cleanArrows = sanitizedArrows;
+    }
+
+    let cleanCrop = null;
+    if (rawCard.imageCrop && typeof rawCard.imageCrop === 'object') {
+        const x = Math.min(99, Math.max(0, Number(rawCard.imageCrop.x) || 0));
+        const y = Math.min(99, Math.max(0, Number(rawCard.imageCrop.y) || 0));
+        const width = Math.min(100 - x, Math.max(1, Number(rawCard.imageCrop.width) || 100));
+        const height = Math.min(100 - y, Math.max(1, Number(rawCard.imageCrop.height) || 100));
+        cleanCrop = { x, y, width, height };
+    }
+
+    if (type === 'divisor' || type === 'note') {
+        return {
+            id,
+            type,
+            text: String(rawCard.text ?? rawCard.title ?? rawCard.description ?? ''),
+            subject: String(rawCard.subject || ''),
+            topic: String(rawCard.topic || '')
+        };
+    }
+
+    const card = {
+        id,
+        type,
+        description: String(rawCard.description ?? rawCard.question ?? rawCard.front ?? ''),
+        subject: String(rawCard.subject || ''),
+        topic: String(rawCard.topic || '')
+    };
+
+    if (rawCard.explanation) card.explanation = String(rawCard.explanation);
+    if (rawCard.tip) card.tip = String(rawCard.tip);
+    if (cleanImage) card.image = cleanImage;
+    if (cleanArrows) card.imageArrows = cleanArrows;
+    if (cleanCrop) card.imageCrop = cleanCrop;
+    if (rawCard.imageShowNumbers !== undefined) card.imageShowNumbers = Boolean(rawCard.imageShowNumbers);
+    if (Number.isFinite(Number(rawCard.difficulty))) card.difficulty = Number(rawCard.difficulty);
+
+    if (type === 'multiple_choice') {
+        card.options = Array.isArray(rawCard.options)
+            ? rawCard.options.map(o => String(o ?? '')).filter(Boolean).slice(0, 10)
+            : [];
+        const rawCorrect = rawCard.correctOptionIndex !== undefined ? rawCard.correctOptionIndex : rawCard.correct;
+        const parsedIdx = Number(rawCorrect);
+        card.correctOptionIndex = (Number.isInteger(parsedIdx) && parsedIdx >= 0 && parsedIdx < card.options.length) ? parsedIdx : 0;
+        card.answer = String(rawCard.answer ?? card.options[card.correctOptionIndex] ?? '');
+    } else if (type === 'open_double') {
+        card.answers = Array.isArray(rawCard.answers)
+            ? rawCard.answers.map(a => String(a ?? '')).slice(0, 6)
+            : [String(rawCard.answer ?? ''), String(rawCard.answer2 ?? '')];
+        card.answer = String(rawCard.answer ?? card.answers[0] ?? '');
+    } else if (type === 'fill') {
+        card.answers = Array.isArray(rawCard.answers)
+            ? rawCard.answers.map(a => String(a ?? ''))
+            : (rawCard.answer ? [String(rawCard.answer)] : []);
+        card.answer = String(rawCard.answer ?? card.answers[0] ?? '');
+    } else if (type === 'flowchart') {
+        card.flowchart = rawCard.flowchart ?? null;
+        if (rawCard.steps) card.steps = rawCard.steps;
+        if (rawCard.edges) card.edges = rawCard.edges;
+        if (rawCard.answer !== undefined) card.answer = String(rawCard.answer ?? '');
+    } else {
+        card.answer = String(rawCard.answer ?? rawCard.back ?? '');
+    }
+
+    // Preserve FSRS & scheduler state if present on card
+    for (const schedKey of ['dueStep', 'fsrsState', 'fsrsReps', 'fsrsLapses', 'fsrsDifficulty', 'fsrsStability', 'fsrsLastReviewed', 'streak', 'interval', 'nextReview', 'lastReviewed', 'ease']) {
+        if (rawCard[schedKey] !== undefined) {
+            card[schedKey] = rawCard[schedKey];
+        }
+    }
+
+    return card;
+}
+
+/**
+ * Normalizes an array of cards via normalizeCard(), filtering out invalid entries.
+ * @param {Array} cards
+ * @param {{ preserveId?: boolean }} [options]
+ * @returns {Array<Object>}
+ */
+export function normalizeDeckCards(cards, { preserveId = true } = {}) {
+    if (!Array.isArray(cards)) return [];
+    const normalized = [];
+    for (let i = 0; i < cards.length; i++) {
+        const card = normalizeCard(cards[i], { index: i, preserveId });
+        if (card) normalized.push(card);
+    }
+    return normalized;
+}
+
+/**
+ * Parses structured TXT flashcard text using the canonical Spaiq TXT syntax
+ * (`(type) ...` / `[type]: ...` / `answer : question`, plus optional `{cloze}` blanks).
+ * Shared parser between Generate and Bulk Add pages.
+ * @param {string} rawText
+ * @param {{ onFlowchartLine?: (body: string) => Object|null, includeDivisor?: boolean }} [options]
+ * @returns {Array<Object>}
+ */
+export function parseStructuredTxtCards(rawText, { onFlowchartLine = null, includeDivisor = true } = {}) {
+    if (!rawText || typeof rawText !== 'string') return [];
+    const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const parsedCards = [];
+
+    for (const line of lines) {
+        if (line.startsWith('#') || line.startsWith('//')) continue;
+
+        if (includeDivisor) {
+            const divisorMatch = line.match(/^(?:divisor|divider)\s*:\s*(.*)$/i) || line.match(/^[([]\s*(?:divisor|divider)\s*[\])]:?\s*(.*)$/i);
+            if (divisorMatch) {
+                const divText = divisorMatch[1].trim();
+                if (divText) {
+                    parsedCards.push(normalizeCard({ type: 'divisor', text: divText }, { index: parsedCards.length }));
+                }
+                continue;
+            }
+        }
+
+        const flowchartMatch = line.match(/^[([]\s*(?:flowchart|fluxograma|flow)\s*[\])]:?\s*(.*)$/i);
+        const openDoubleMatch = line.match(/^[([]\s*(?:open[_-]?double|duplo|double)\s*[\])]:?\s*(.*)$/i);
+        const fillMatch = line.match(/^[([]\s*(?:fill|preencher|lacunas?|cloze)\s*[\])]:?\s*(.*)$/i);
+        const mcMatch = line.match(/^[([]\s*(?:multiple[_-]?choice|multipla[_-]?escolha|mc)\s*[\])]:?\s*(.*)$/i);
+        const ankiMatch = line.match(/^[([]\s*(?:anki[_-]?like|anki)\s*[\])]:?\s*(.*)$/i);
+        const openMatch = line.match(/^[([]\s*(?:open|tradicional|aberta?)\s*[\])]:?\s*(.*)$/i);
+
+        if (flowchartMatch && typeof onFlowchartLine === 'function') {
+            const parsedFlow = onFlowchartLine(flowchartMatch[1].trim());
+            if (parsedFlow) parsedCards.push(normalizeCard(parsedFlow, { index: parsedCards.length }));
+        } else if (fillMatch) {
+            const content = fillMatch[1].trim();
+            const braceRegex = /\{([^{}]+)\}/g;
+            const braceAnswers = [];
+            let m;
+            while ((m = braceRegex.exec(content)) !== null) {
+                const v = m[1].trim();
+                if (v) braceAnswers.push(v);
+            }
+            if (braceAnswers.length > 0) {
+                const description = content.replace(/\{([^{}]+)\}/g, (full, inner) => inner.trim() ? '_' : full).trim();
+                parsedCards.push(normalizeCard({ type: 'fill', description, answers: braceAnswers, answer: braceAnswers.join('; ') }, { index: parsedCards.length }));
+            } else if (content.includes(':')) {
+                const idx = content.indexOf(':');
+                const part1 = content.substring(0, idx).trim();
+                const part2 = content.substring(idx + 1).trim();
+                const blankRegex = /(?:\[\s*_{1,}\s*\]|(?<![a-zA-Z0-9\u00C0-\u017F])_{1,}(?![a-zA-Z0-9\u00C0-\u017F]))/;
+                let answersPart = part1;
+                let description = part2;
+                if (blankRegex.test(part1) && !blankRegex.test(part2)) {
+                    description = part1;
+                    answersPart = part2;
+                }
+                const answers = answersPart.split(';').map(a => a.trim()).filter(Boolean);
+                if (description && answers.length > 0) {
+                    parsedCards.push(normalizeCard({ type: 'fill', description, answers, answer: answers.join('; ') }, { index: parsedCards.length }));
+                }
+            }
+        } else if (openDoubleMatch) {
+            const content = openDoubleMatch[1].trim();
+            const idx = content.indexOf(':');
+            if (idx !== -1) {
+                const [a1, a2] = content.substring(0, idx).split(';').map(s => s.trim());
+                const desc = content.substring(idx + 1).trim();
+                if (desc && (a1 || a2)) {
+                    const card = normalizeCard({ type: 'open_double', description: desc, answers: [a1 || '', a2 || ''], answer: a1 || '' }, { index: parsedCards.length });
+                    if (card) {
+                        card.answer2 = a2 || '';
+                        parsedCards.push(card);
+                    }
+                }
+            }
+        } else if (mcMatch) {
+            const content = mcMatch[1].trim();
+            const idx = content.indexOf(':');
+            if (idx !== -1) {
+                const ans = content.substring(0, idx).trim();
+                const desc = content.substring(idx + 1).trim();
+                if (ans && desc) {
+                    parsedCards.push(normalizeCard({
+                        type: 'multiple_choice',
+                        description: desc,
+                        answer: ans,
+                        options: [ans, 'Opção 2', 'Opção 3', 'Opção 4'],
+                        correctOptionIndex: 0
+                    }, { index: parsedCards.length }));
+                }
+            }
+        } else if (ankiMatch) {
+            const content = ankiMatch[1].trim();
+            const idx = content.indexOf(':');
+            if (idx !== -1) {
+                const front = content.substring(0, idx).trim();
+                const back = content.substring(idx + 1).trim();
+                if (front && back) {
+                    parsedCards.push(normalizeCard({ type: 'anki', description: front, answer: back }, { index: parsedCards.length }));
+                }
+            }
+        } else {
+            const content = openMatch ? openMatch[1].trim() : line;
+            const idx = content.indexOf(':');
+            if (idx !== -1) {
+                const ans = content.substring(0, idx).trim();
+                const desc = content.substring(idx + 1).trim();
+                if (ans && desc) {
+                    parsedCards.push(normalizeCard({ type: 'open', description: desc, answer: ans }, { index: parsedCards.length }));
+                }
+            }
+        }
+    }
+    return parsedCards.filter(Boolean);
+}
+
+/**
+ * Validates and normalizes JSON backup/deck payloads (array of cards or { allQuestions/cards/questionsPool }).
+ * @param {*} parsedJson
+ * @returns {{ valid: boolean, cards: Array<Object>, meta?: Object }}
+ */
+export function parseDeckBackupPayload(parsedJson) {
+    if (!parsedJson || typeof parsedJson !== 'object') {
+        return { valid: false, cards: [] };
+    }
+    const rawArray = Array.isArray(parsedJson)
+        ? parsedJson
+        : (Array.isArray(parsedJson.allQuestions)
+            ? parsedJson.allQuestions
+            : (Array.isArray(parsedJson.cards)
+                ? parsedJson.cards
+                : (Array.isArray(parsedJson.questionsPool) ? parsedJson.questionsPool : null)));
+    if (!rawArray) {
+        return { valid: false, cards: [] };
+    }
+    const cards = normalizeDeckCards(rawArray, { preserveId: true });
+    if (cards.length === 0) {
+        return { valid: false, cards: [] };
+    }
+    return { valid: true, cards, meta: Array.isArray(parsedJson) ? null : parsedJson };
 }
 
 

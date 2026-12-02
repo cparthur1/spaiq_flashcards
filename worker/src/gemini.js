@@ -92,6 +92,21 @@ export function resolveModelCandidates(model, fallbackTier = 'flash') {
   return resolveModelConfig(model, fallbackTier).candidates;
 }
 
+const GEMINI_CONNECT_TIMEOUT_MS = 45000;
+
+async function fetchGeminiWithConnectTimeout(fetchImpl, url, init, timeoutMs = GEMINI_CONNECT_TIMEOUT_MS) {
+  if (init?.signal || typeof AbortController === 'undefined') {
+    return await fetchImpl(url, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Tempo limite excedido ao conectar ao serviço de IA')), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function buildGeminiEndpointUrl({ model, action, stream = false, useVertex = false }) {
   const base = useVertex ? VERTEX_EXPRESS_API_BASE : AI_STUDIO_API_BASE;
   const queryString = stream ? '?alt=sse' : '';
@@ -201,7 +216,7 @@ export async function callGemini({
           return clean;
         })();
 
-    const response = await fetchImpl(url, {
+    const response = await fetchGeminiWithConnectTimeout(fetchImpl, url, {
       method: 'POST',
       headers,
       body: JSON.stringify(reqBody)
@@ -220,7 +235,7 @@ export async function callGemini({
       console.warn(`[Gemini Fallback] Tentando novamente sem thinkingConfig para ${candidateModel}...`);
       const fallbackBody = { ...reqBody, generationConfig: { ...reqBody.generationConfig } };
       delete fallbackBody.generationConfig.thinkingConfig;
-      const retryRes = await fetchImpl(url, {
+      const retryRes = await fetchGeminiWithConnectTimeout(fetchImpl, url, {
         method: 'POST',
         headers,
         body: JSON.stringify(fallbackBody)
@@ -238,7 +253,7 @@ export async function callGemini({
     }
   }
 
-  throw new Error(`Erro na API do Gemini (${lastStatus}): ${lastErrorText}`);
+  throw new Error(`Erro na API do Gemini (${lastStatus})`);
 }
 
 /**
@@ -264,7 +279,7 @@ export async function callGeminiDecision({
     questions
   };
 
-  const response = await fetchImpl(url, {
+  const response = await fetchGeminiWithConnectTimeout(fetchImpl, url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -279,7 +294,7 @@ export async function callGeminiDecision({
     return new Response(JSON.stringify({
       error: 'gemini_decision_error',
       status: response.status,
-      message: errorText
+      message: `Erro ao consultar serviço de decisão por IA (${response.status}).`
     }), {
       status: response.status,
       headers: {
@@ -485,11 +500,24 @@ export async function callGeminiWithCoverageAudit({
   apiKey,
   provider = null,
   fetchImpl = fetch,
-  keepaliveIntervalMs = 8000
+  keepaliveIntervalMs = 8000,
+  onComplete = null
 }) {
   const encoder = new TextEncoder();
   let keepaliveTimer = null;
   let streamClosed = false;
+  let totalPlayableCount = 0;
+  let notifiedCompletion = false;
+
+  const notifyCompletion = async (outcome) => {
+    if (notifiedCompletion || typeof onComplete !== 'function') return;
+    notifiedCompletion = true;
+    try {
+      await onComplete(outcome);
+    } catch (cbErr) {
+      console.warn('[Gemini Stream] Falha no callback onComplete:', cbErr?.message || cbErr);
+    }
+  };
 
   const stopKeepalive = () => {
     if (keepaliveTimer !== null) {
@@ -562,13 +590,14 @@ export async function callGeminiWithCoverageAudit({
 
         const initialCards = extractBalancedJsonObjects(initialFullText);
         const playableCount = initialCards.filter(isPlayableGeneratedCard).length;
+        totalPlayableCount = playableCount;
 
         if (playableCount > 0 && playableCount < 100 && !streamClosed) {
           try {
             const firstUserParts = Array.isArray(contents) && Array.isArray(contents[0]?.parts)
               ? contents[0].parts
               : [];
-            const materialParts = firstUserParts.slice(1);
+            const materialParts = firstUserParts.length > 1 ? firstUserParts.slice(1) : firstUserParts;
 
             emitMeta({ phase: 'auditing', playableCount });
             const audit = await auditMaterialCoverageWithFlashLite({
@@ -638,6 +667,11 @@ export async function callGeminiWithCoverageAudit({
         }
 
         stopKeepalive();
+        await notifyCompletion({
+          succeeded: totalPlayableCount > 0,
+          playableCount: totalPlayableCount,
+          error: null
+        });
         safeEnqueue(encoder.encode('data: [DONE]\n\n'));
         if (!streamClosed) {
           streamClosed = true;
@@ -646,6 +680,11 @@ export async function callGeminiWithCoverageAudit({
       } catch (err) {
         stopKeepalive();
         console.error('[Gemini Stream Pipeline Error]:', err);
+        await notifyCompletion({
+          succeeded: false,
+          playableCount: totalPlayableCount,
+          error: err
+        });
         if (!streamClosed) {
           emitMeta({
             phase: 'error',
@@ -663,6 +702,11 @@ export async function callGeminiWithCoverageAudit({
     cancel() {
       streamClosed = true;
       stopKeepalive();
+      void notifyCompletion({
+        succeeded: totalPlayableCount > 0,
+        playableCount: totalPlayableCount,
+        canceled: true
+      });
     }
   });
 

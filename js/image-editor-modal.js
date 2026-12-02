@@ -7,7 +7,7 @@
  */
 
 import { t } from './i18n.js';
-import { sanitizeImageUrl, generateSecureId } from './utils.js';
+import { sanitizeImageUrl, generateSecureId, sanitizeHexColor } from './utils.js';
 
 const activePreloaders = new Set();
 
@@ -130,7 +130,7 @@ function calculateArrowSvgParts(arrow, naturalWidth, naturalHeight) {
         rightX, rightY,
         notchX, notchY,
         shaftWidth,
-        color: arrow.color || '#3b82f7'
+        color: sanitizeHexColor(arrow.color, '#3b82f7')
     };
 }
 
@@ -149,14 +149,15 @@ export function buildArrowsSvgContent(arrows, naturalWidth, naturalHeight, { sho
         if (!parts) return '';
 
         const filterId = `${generateSecureId('arrow-shadow')}-${idx}`;
-        const isWhite = (parts.color || '').toLowerCase() === '#ffffff';
+        const safeColor = sanitizeHexColor(parts.color, '#3b82f7');
+        const isWhite = safeColor.toLowerCase() === '#ffffff';
         const numColor = isWhite ? '#0f172a' : '#ffffff';
 
         const numberBadgeMarkup = showNumbers ? `
             <!-- Number badge at arrow start (non-pointed end) -->
             <g class="arrow-number-badge" data-badge-index="${idx}">
                 <circle cx="${parts.x1}" cy="${parts.y1}" r="${badgeRadius}"
-                    fill="${parts.color}" stroke="#ffffff" stroke-width="2.5" />
+                    fill="${safeColor}" stroke="#ffffff" stroke-width="2.5" />
                 <text x="${parts.x1}" y="${parts.y1}"
                     fill="${numColor}" font-size="${badgeFontSize}" font-weight="900"
                     font-family="system-ui, -apple-system, sans-serif" text-anchor="middle" dominant-baseline="central">${idx + 1}</text>
@@ -182,7 +183,7 @@ export function buildArrowsSvgContent(arrows, naturalWidth, naturalHeight, { sho
                     
                     <!-- Colored shaft -->
                     <line x1="${parts.x1}" y1="${parts.y1}" x2="${parts.shaftEndX}" y2="${parts.shaftEndY}"
-                        stroke="${parts.color}" stroke-width="${parts.shaftWidth}" stroke-linecap="round" />
+                        stroke="${safeColor}" stroke-width="${parts.shaftWidth}" stroke-linecap="round" />
                     
                     <!-- Arrowhead outline -->
                     <polygon points="${parts.x2},${parts.y2} ${parts.leftX},${parts.leftY} ${parts.notchX},${parts.notchY} ${parts.rightX},${parts.rightY}"
@@ -525,9 +526,13 @@ export async function openImageEditorModal(options) {
  * Closes the Image Editor Modal.
  */
 export function closeImageEditorModal() {
-    const modal = document.getElementById("image-editor-modal");
-    if (modal) modal.classList.add("hidden");
     if (imageEditorUiPromise) {
-        imageEditorUiPromise.then(mod => mod.closeImageEditorModal()).catch(() => {});
+        imageEditorUiPromise.then(mod => mod.closeImageEditorModal()).catch(() => {
+            const modal = document.getElementById("image-editor-modal");
+            if (modal) modal.classList.add("hidden");
+        });
+    } else {
+        const modal = document.getElementById("image-editor-modal");
+        if (modal) modal.classList.add("hidden");
     }
 }

@@ -459,7 +459,7 @@ test('Stripe customer.subscription.deleted ignores spoofed userDoc.email and rev
     assert.equal(claimUpdates.length, 1);
     assert.equal(claimUpdates[0].localId, 'uid-cancel-spoof');
     assert.deepEqual(JSON.parse(claimUpdates[0].customAttributes), { pro: false });
-    assert.ok(userPatches.some(p => p.fields?.['subscription.status']?.stringValue === 'canceled'));
+    assert.ok(userPatches.some(p => p.fields?.subscription?.mapValue?.fields?.status?.stringValue === 'canceled'));
   } finally {
     globalThis.fetch = originalFetch;
   }

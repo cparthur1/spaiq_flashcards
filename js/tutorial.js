@@ -881,7 +881,8 @@ function runStepD() {
             () => openMaterialsModalForTutorial()
         );
 
-        if (cardMode21) {
+        if (cardMode21 && !cardMode21.dataset.tutorialBound) {
+            cardMode21.dataset.tutorialBound = 'true';
             cardMode21.addEventListener('click', () => {
                 if (localStorage.getItem(TUTORIAL_STEP_KEY) === 'D') {
                     openMaterialsModalForTutorial();
@@ -1365,7 +1366,11 @@ export function initTutorial() {
         } else if (savedStep === 'D') {
             setTimeout(runStepD, 400);
         } else if (savedStep === 'E') {
-            if (typeof deckCards !== 'undefined' && deckCards.length > 0) {
+            const hasGeneratedCards = Boolean(
+                document.querySelector('#cards-list [data-index]') ||
+                Number(document.getElementById('deck-size-badge')?.textContent || '0') > 0
+            );
+            if (hasGeneratedCards) {
                 setTimeout(runStepF, 400);
             } else {
                 setTimeout(() => runStepE(true), 400);

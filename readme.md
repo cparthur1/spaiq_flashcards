@@ -224,6 +224,7 @@ Abra `http://localhost:8000` no seu navegador favorito.
 Este projeto adota a filosofia de governança e documentação de direitos autorais inspirada no **Kernel Linux**:
 
 - **Licença:** Distribuído sob a [GNU General Public License v2.0 (GPL-2.0-only)](./LICENSE).
+- **Dependências de Terceiros:** Bibliotecas em `assets/vendor/` e CDNs mantêm suas licenças originais documentadas em [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md).
 - **Copyleft Forte:** Quem utilizar ou modificar este código e redistribuí-lo deve obrigatoriamente manter o projeto aberto sob os mesmos termos da GPLv2.
 - **Identificadores SPDX:** O código-fonte utiliza cabeçalhos `SPDX-License-Identifier: GPL-2.0-only`.
 - **DCO (Developer Certificate of Origin):** Sem transferência burocrática de propriedade intelectual (CLA). Você mantém os direitos autorais do seu código e assina cada commit com `git commit -s` (`Signed-off-by`).

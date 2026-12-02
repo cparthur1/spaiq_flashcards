@@ -163,7 +163,7 @@ export async function sendDailyNotification(period, forced = false) {
         requireInteraction,
         vibrate,
         data: {
-            url: './pages/game.html',
+            url: '/pages/game.html',
             period,
             timestamp: Date.now()
         }
@@ -195,29 +195,36 @@ export function checkAndTriggerScheduledNotifications() {
 
     const now = new Date();
     const todayStr = getTodayDateString(now);
-    const currentHours = String(now.getHours()).padStart(2, '0');
-    const currentMinutes = String(now.getMinutes()).padStart(2, '0');
-    const currentTimeStr = `${currentHours}:${currentMinutes}`;
+
+    // Prune stale daily notification markers so localStorage does not accumulate one key per day forever
+    try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('flashcards_notif_sent_') && !k.endsWith(`_${todayStr}`)) {
+                localStorage.removeItem(k);
+            }
+        }
+    } catch (_) {}
+
+    const currentTotalMin = now.getHours() * 60 + now.getMinutes();
 
     const periods = ['morning', 'noon', 'night'];
     periods.forEach(period => {
         const config = settings[period];
-        if (!config || !config.enabled) return;
+        if (!config || !config.enabled || !config.time) return;
 
         const sentKey = `flashcards_notif_sent_${period}_${todayStr}`;
         if (localStorage.getItem(sentKey)) return;
 
-        // Dispara quando o horário for igual ou até 45 minutos depois
-        if (currentTimeStr >= config.time) {
-            const [targetH, targetM] = config.time.split(':').map(Number);
-            const currentTotalMin = now.getHours() * 60 + now.getMinutes();
-            const targetTotalMin = targetH * 60 + targetM;
-            const diffMin = currentTotalMin - targetTotalMin;
+        const [targetH, targetM] = config.time.split(':').map(Number);
+        if (!Number.isFinite(targetH) || !Number.isFinite(targetM)) return;
+        const targetTotalMin = targetH * 60 + targetM;
+        let diffMin = currentTotalMin - targetTotalMin;
+        if (diffMin < -720) diffMin += 1440; // handle wrap past midnight within 45 min window
 
-            if (diffMin >= 0 && diffMin <= 45) {
-                localStorage.setItem(sentKey, 'true');
-                sendDailyNotification(period, false);
-            }
+        if (diffMin >= 0 && diffMin <= 45) {
+            localStorage.setItem(sentKey, 'true');
+            sendDailyNotification(period, false);
         }
     });
 }

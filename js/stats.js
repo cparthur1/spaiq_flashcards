@@ -732,7 +732,8 @@ function renderTimelineFlow(sess) {
 
         dot.setAttribute('role', 'button');
         dot.setAttribute('tabindex', '0');
-        dot.setAttribute('aria-label', `#${originalCardIdx}: ${entry.question || ''}`);
+        dot.setAttribute('title', recentLabel);
+        dot.setAttribute('aria-label', `#${originalCardIdx}: ${entry.question || ''} (${recentLabel})`);
         dot.className = `flex-shrink-0 w-8 h-8 rounded-xl ${badgeColor} ${ringEffect} flex items-center justify-center font-bold text-xs cursor-pointer shadow-sm hover:scale-110 focus:outline-none focus:ring-2 focus:ring-[#3b82f7] transition-transform relative`;
         dot.innerHTML = `
             ${label}
@@ -916,10 +917,6 @@ function renderAiDashboard(currentDeckTitle, subjectsStats, topicsStats, gameSta
     const topicsHtml = topicsStats.length > 0
         ? topicsStats.map((topicObj, idx) => renderTopicItem(topicObj, idx, topicsStats)).join('')
         : `<p class="text-xs text-gray-400 italic py-4 text-center">${t('no_topics_classified')}</p>`;
-
-    const subjectsHtml = subjectsStats.length > 0
-        ? subjectsStats.map((s, idx) => renderSubjectItem(s, idx, subjectsStats.length)).join('')
-        : `<p class="text-xs text-gray-400 italic py-4 text-center">${t('no_subjects_classified')}</p>`;
 
     aiStatsSection.innerHTML = `
         <div class="space-y-4">
@@ -1150,7 +1147,7 @@ async function triggerAiCategorization(gameState, statsData) {
                 const parsedStored = JSON.parse(rawStored);
                 if (parsedStored.allQuestions) {
                     const sigMap = categorizedResult.updatedCategories?.cardTopicsBySignature || {};
-                    const deckSubj = categorizedResult.updatedCategories?.deckSubjects?.[currentDeckTitle];
+                    const deckSubj = categorizedResult.updatedCategories?.deckSubjectMap?.[currentDeckTitle];
                     parsedStored.allQuestions.forEach(q => {
                         const sig = getCardSignature(q);
                         if (sig && sigMap[sig]) {
@@ -1720,11 +1717,11 @@ function renderStrugglingCards(sess) {
             </div>
             <div class="flex flex-col items-center sm:items-end gap-1.5 flex-shrink-0 self-end sm:self-center">
                 <button class="add-single-notebook-btn w-full sm:w-auto px-3.5 py-1.5 rounded-lg bg-blue-50 text-blue-600 border border-blue-200 hover:bg-blue-100 text-xs font-semibold transition shadow-xs flex items-center justify-center gap-1"
-                    data-desc="${encodeURIComponent(item.description || '')}" data-ans="${encodeURIComponent(item.answer || '')}" data-ans2="${encodeURIComponent(item.answer2 || '')}" data-type="${safeType}" data-topic="${encodeURIComponent(item.aiTopic || '')}" data-subject="${encodeURIComponent(item.aiSubject || '')}">
+                    data-desc="${encodeURIComponent((item.description || '').toWellFormed ? (item.description || '').toWellFormed() : (item.description || ''))}" data-ans="${encodeURIComponent((item.answer || '').toWellFormed ? (item.answer || '').toWellFormed() : (item.answer || ''))}" data-ans2="${encodeURIComponent((item.answer2 || '').toWellFormed ? (item.answer2 || '').toWellFormed() : (item.answer2 || ''))}" data-type="${safeType}" data-topic="${encodeURIComponent((item.aiTopic || '').toWellFormed ? (item.aiTopic || '').toWellFormed() : (item.aiTopic || ''))}" data-subject="${encodeURIComponent((item.aiSubject || '').toWellFormed ? (item.aiSubject || '').toWellFormed() : (item.aiSubject || ''))}">
                     + ${t('notebook_label')}
                 </button>
                 <button class="ignore-single-struggling-btn text-[11px] font-medium text-gray-400 hover:text-red-500 transition hover:underline px-1 py-0.5"
-                    data-key="${encodeURIComponent(key)}">
+                    data-key="${encodeURIComponent((key || '').toWellFormed ? (key || '').toWellFormed() : (key || ''))}">
                     ${t('ignore')}
                 </button>
             </div>

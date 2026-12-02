@@ -12,6 +12,7 @@
 
 import { triggerHaptic } from './effects.js';
 import { t } from '../i18n.js';
+import { escapeHtml, prefersMotionEnabled } from '../utils.js';
 
 let isCelebrationActive = false;
 
@@ -440,8 +441,8 @@ export function triggerProUnlockCelebration(options = {}) {
         </div>
       </div>
 
-      <div class="f-unlock-subtitle">${subtitle}</div>
-      <div class="f-unlock-title">${title}</div>
+      <div class="f-unlock-subtitle">${escapeHtml(subtitle)}</div>
+      <div class="f-unlock-title">${escapeHtml(title)}</div>
 
       <div class="f-unlock-chips">
         <div class="f-unlock-chip">
@@ -561,27 +562,36 @@ export function triggerProUnlockCelebration(options = {}) {
       }
     }
 
-    // Schedule the impact sequence at 680ms
+    // Schedule the impact sequence (skip particle animation loop under reduced motion)
+    const motionOk = prefersMotionEnabled();
     setTimeout(() => {
       overlay.classList.add('unlocked-golden');
       overlay.querySelector('#f-unlock-blast')?.classList.add('animate');
-      overlay.querySelector('#f-unlock-stage')?.classList.add('shake');
-
-      spawnBurst();
-      renderParticles();
+      if (motionOk) {
+        overlay.querySelector('#f-unlock-stage')?.classList.add('shake');
+        spawnBurst();
+        renderParticles();
+      }
 
       // Victory haptic pattern
       try {
         triggerHaptic([20, 30, 25, 60, 40]);
       } catch (e) {}
-    }, 680);
+    }, motionOk ? 680 : 0);
   }
+
+  let onKeydown = null;
 
   // Dismiss handler
   function dismissCelebration() {
     if (!overlay) return;
+    if (onKeydown) {
+      window.removeEventListener('keydown', onKeydown);
+      onKeydown = null;
+    }
+    const motionOk = prefersMotionEnabled();
     overlay.style.opacity = '0';
-    overlay.style.transform = 'scale(1.04)';
+    overlay.style.transform = motionOk ? 'scale(1.04)' : 'none';
     overlay.style.pointerEvents = 'none';
 
     if (animationFrameId) {
@@ -594,7 +604,7 @@ export function triggerProUnlockCelebration(options = {}) {
       if (typeof onComplete === 'function') {
         onComplete();
       }
-    }, 400);
+    }, motionOk ? 400 : 120);
   }
 
   overlay.querySelector('#f-unlock-confirm-btn')?.addEventListener('click', (e) => {
@@ -605,12 +615,11 @@ export function triggerProUnlockCelebration(options = {}) {
   // Tap anywhere to dismiss after impact
   setTimeout(() => {
     overlay.addEventListener('click', dismissCelebration);
-  }, 1200);
+  }, prefersMotionEnabled() ? 1200 : 200);
 
   // Escape key to dismiss
-  const onKeydown = (e) => {
+  onKeydown = (e) => {
     if (e.key === 'Escape') {
-      window.removeEventListener('keydown', onKeydown);
       dismissCelebration();
     }
   };

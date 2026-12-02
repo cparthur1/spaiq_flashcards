@@ -14,7 +14,25 @@ let statsFlushTimer = null;
 let statsIdleHandle = null;
 let hasPendingStatsFlush = false;
 
-function flushPendingStatsStorage() {
+function safeTruncate(str, maxLen) {
+    const s = String(str ?? '');
+    if (s.length <= maxLen) return s;
+    let end = maxLen;
+    if (end > 0) {
+        const code = s.charCodeAt(end - 1);
+        if (code >= 0xD800 && code <= 0xDBFF) {
+            end -= 1;
+        }
+    }
+    return s.slice(0, end);
+}
+
+function toWellFormedSafe(str) {
+    const s = String(str ?? '');
+    return typeof s.toWellFormed === 'function' ? s.toWellFormed() : safeTruncate(s, s.length);
+}
+
+function flushPendingStatsStorage(options = {}) {
     if (statsFlushTimer) {
         clearTimeout(statsFlushTimer);
         statsFlushTimer = null;
@@ -28,24 +46,47 @@ function flushPendingStatsStorage() {
     try {
         const json = encodeStoragePayload(cachedStatsData);
         localStorage.setItem(STATS_KEY, json);
-        localStorage.setItem('flashcardsStats', json);
-        debouncedSyncSlotsToCloud();
+        localStorage.removeItem('flashcardsStats');
+        localStorage.removeItem('flashcards_stats_reset_at');
+        if (!options.skipCloudSync) {
+            debouncedSyncSlotsToCloud();
+        }
     } catch (e) {
         console.error("Erro ao salvar flashcards_stats:", e);
     }
 }
 
 if (typeof window !== 'undefined') {
-    window.addEventListener('beforeunload', flushPendingStatsStorage);
-    window.addEventListener('pagehide', flushPendingStatsStorage);
+    window.addEventListener('beforeunload', () => flushPendingStatsStorage());
+    window.addEventListener('pagehide', () => flushPendingStatsStorage());
     window.addEventListener('storage', (e) => {
         if (!e.key || e.key === STATS_KEY || e.key === 'flashcardsStats') {
             cachedStatsData = null;
             hasPendingStatsFlush = false;
         }
     });
-    window.addEventListener('flashcards:sync-updated', () => {
-        flushPendingStatsStorage();
+    window.addEventListener('flashcards:sync-updated', (e) => {
+        const source = e?.detail?.source;
+        if (source === 'session-cleared') {
+            if (statsFlushTimer) {
+                clearTimeout(statsFlushTimer);
+                statsFlushTimer = null;
+            }
+            if (statsIdleHandle && typeof cancelIdleCallback === 'function') {
+                cancelIdleCallback(statsIdleHandle);
+                statsIdleHandle = null;
+            }
+            hasPendingStatsFlush = false;
+            cachedStatsData = null;
+            return;
+        }
+        if (source === 'cloud-load' || source === 'realtime-user-doc') {
+            // Do not re-push newly pulled cloud state back to Firestore (avoids echo loop)
+            cachedStatsData = null;
+            hasPendingStatsFlush = false;
+            return;
+        }
+        flushPendingStatsStorage({ skipCloudSync: true });
         cachedStatsData = null;
     });
 }
@@ -90,11 +131,11 @@ export function pruneStatsDataInPlace(data) {
                     const sc = sess.strugglingCards[key];
                     if (sc && typeof sc === 'object') {
                         if (typeof sc.description === 'string' && sc.description.length > 350) {
-                            sc.description = sc.description.slice(0, 350);
+                            sc.description = safeTruncate(sc.description, 350);
                             modified = true;
                         }
                         if (typeof sc.answer === 'string' && sc.answer.length > 350) {
-                            sc.answer = sc.answer.slice(0, 350);
+                            sc.answer = safeTruncate(sc.answer, 350);
                             modified = true;
                         }
                     }
@@ -108,11 +149,11 @@ export function pruneStatsDataInPlace(data) {
             const sc = data.currentSession.strugglingCards[key];
             if (sc && typeof sc === 'object') {
                 if (typeof sc.description === 'string' && sc.description.length > 350) {
-                    sc.description = sc.description.slice(0, 350);
+                    sc.description = safeTruncate(sc.description, 350);
                     modified = true;
                 }
                 if (typeof sc.answer === 'string' && sc.answer.length > 350) {
-                    sc.answer = sc.answer.slice(0, 350);
+                    sc.answer = safeTruncate(sc.answer, 350);
                     modified = true;
                 }
             }
@@ -405,28 +446,28 @@ export function recordStatsAnswer({ card, isCorrect, rating, timeSpentSeconds, u
     sess.answersLog.push({
         sig: sig,
         topic: cardTopic,
-        question: cleanCardDesc.slice(0, 140),
+        question: safeTruncate(cleanCardDesc, 140),
         type: typeKey,
         isCorrect: !!isCorrect,
         rating: rating || (isCorrect ? 'correct' : 'incorrect'),
         timeSeconds: validTime,
-        userAnswer: (userAnswer || '').slice(0, 100),
-        expectedAnswer: cleanCardAns.slice(0, 100),
+        userAnswer: safeTruncate(userAnswer || '', 100),
+        expectedAnswer: safeTruncate(cleanCardAns, 100),
         timestamp: now
     });
     if (sess.answersLog.length > 150) sess.answersLog.shift();
 
     // Struggling cards tracking
     if (!sess.strugglingCards) sess.strugglingCards = {};
-    const cardKey = (card.description || `card_${now}`).slice(0, 350);
+    const cardKey = safeTruncate(toWellFormedSafe(card.description || `card_${now}`), 350);
     const isIgnored = sess.ignoredStrugglingKeys && sess.ignoredStrugglingKeys.includes(cardKey);
     if (!isIgnored) {
         if (!isCorrect || rating === 'again' || rating === 'hard') {
             if (!sess.strugglingCards[cardKey]) {
                 sess.strugglingCards[cardKey] = {
-                    description: (card.description || '').slice(0, 350),
-                    answer: (card.answer || '').slice(0, 350),
-                    answer2: (card.answer2 || '').slice(0, 200),
+                    description: safeTruncate(toWellFormedSafe(card.description || ''), 350),
+                    answer: safeTruncate(toWellFormedSafe(card.answer || ''), 350),
+                    answer2: safeTruncate(toWellFormedSafe(card.answer2 || ''), 200),
                     type: typeKey,
                     aiTopic: card.aiTopic || '',
                     aiSubject: card.aiSubject || '',
@@ -645,10 +686,41 @@ export function archiveCurrentSession(completed = false) {
 }
 
 /**
- * Resets all stats or resets only the current session.
+ * Resets all stats immediately, canceling pending flushes and persisting a reset tombstone for cloud sync.
  */
 export function resetAllStats() {
-    localStorage.removeItem(STATS_KEY);
+    if (statsFlushTimer) {
+        clearTimeout(statsFlushTimer);
+        statsFlushTimer = null;
+    }
+    if (statsIdleHandle && typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(statsIdleHandle);
+        statsIdleHandle = null;
+    }
+    hasPendingStatsFlush = false;
+    cachedStatsData = null;
+
+    const resetAt = Date.now();
+    try {
+        const emptyStats = {
+            currentSession: null,
+            history: [],
+            allTime: {
+                totalSessions: 0,
+                totalCardsAnswered: 0,
+                totalCorrect: 0,
+                totalTimeSeconds: 0,
+                bestStreakAllTime: 0
+            },
+            resetAt,
+            updatedAt: resetAt
+        };
+        localStorage.removeItem('flashcardsStats');
+        localStorage.setItem('flashcards_stats_reset_at', String(resetAt));
+        localStorage.setItem(STATS_KEY, encodeStoragePayload(emptyStats));
+    } catch (e) {
+        localStorage.removeItem(STATS_KEY);
+    }
 }
 
 /**

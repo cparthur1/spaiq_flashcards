@@ -1,0 +1,41 @@
+name: "CI"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    name: "Test, Syntax Check & CSS Build"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Root Dependencies
+        run: npm ci
+
+      - name: Install Worker Dependencies
+        run: npm --prefix worker ci
+
+      - name: Verify Tailwind CSS Build
+        run: npm run build:css
+
+      - name: Run JavaScript Syntax Check
+        run: |
+          for f in js/*.js js/engine/*.js worker/src/*.js sw.js; do
+            node --check "$f"
+          done
+
+      - name: Run Frontend & Worker Tests
+        run: npm test

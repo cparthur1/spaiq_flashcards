@@ -5,7 +5,7 @@
  * transferência direta com animações de física Material You Expressive, e edição/exclusão.
  */
 
-import { renderMathAndMarkdown, escapeHtml, sanitizeImageUrl, generateSecureId, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openModalWithMotion, closeModalWithMotion } from './utils.js';
+import { renderMathAndMarkdown, escapeHtml, sanitizeImageUrl, generateSecureId, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openModalWithMotion, closeModalWithMotion, parseStructuredTxtCards } from './utils.js';
 import { triggerHaptic } from './engine/effects.js';
 import { isPlayableCard } from './engine/scheduler.js';
 import { debouncedSyncSlotsToCloud } from './slot-manager.js';
@@ -217,79 +217,7 @@ function handleFilesSelected(e) {
 }
 
 function parseStructuredTxtToCards(text) {
-    const lines = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    const parsed = [];
-
-    for (const line of lines) {
-        if (line.startsWith('#')) continue;
-
-        const openDoubleMatch = line.match(/^[([]\s*(?:open[_-]?double|duplo)\s*[\])]:?\s*(.*)$/i);
-        const fillMatch = line.match(/^[([]\s*(?:fill|preencher|lacunas?|cloze)\s*[\])]:?\s*(.*)$/i);
-        const mcMatch = line.match(/^[([]\s*(?:multiple[_-]?choice|multipla[_-]?escolha|mc)\s*[\])]:?\s*(.*)$/i);
-        const ankiMatch = line.match(/^[([]\s*(?:anki[_-]?like|anki)\s*[\])]:?\s*(.*)$/i);
-        const openMatch = line.match(/^[([]\s*(?:open|tradicional|aberta?)\s*[\])]:?\s*(.*)$/i);
-
-        if (fillMatch) {
-            const content = fillMatch[1].trim();
-            const braceRegex = /\{([^{}]+)\}/g;
-            const braceAnswers = [];
-            let m;
-            while ((m = braceRegex.exec(content)) !== null) {
-                const v = m[1].trim();
-                if (v) braceAnswers.push(v);
-            }
-            if (braceAnswers.length > 0) {
-                const description = content.replace(/\{([^{}]+)\}/g, (full, inner) => inner.trim() ? '_' : full).trim();
-                parsed.push({ type: 'fill', description, answers: braceAnswers, answer: braceAnswers.join('; ') });
-            } else if (content.includes(':')) {
-                const idx = content.indexOf(':');
-                const p1 = content.substring(0, idx).trim();
-                const p2 = content.substring(idx + 1).trim();
-                const answers = p1.split(';').map(a => a.trim()).filter(Boolean);
-                if (p2 && answers.length > 0) {
-                    parsed.push({ type: 'fill', description: p2, answers, answer: answers.join('; ') });
-                }
-            }
-        } else if (openDoubleMatch) {
-            const content = openDoubleMatch[1].trim();
-            const idx = content.indexOf(':');
-            if (idx !== -1) {
-                const [a1, a2] = content.substring(0, idx).split(';').map(s => s.trim());
-                const desc = content.substring(idx + 1).trim();
-                if (desc && (a1 || a2)) {
-                    parsed.push({ type: 'open_double', description: desc, answer: a1 || '', answer2: a2 || '', placeholder1: 'Resposta 1', placeholder2: 'Resposta 2' });
-                }
-            }
-        } else if (mcMatch) {
-            const content = mcMatch[1].trim();
-            const idx = content.indexOf(':');
-            if (idx !== -1) {
-                const ans = content.substring(0, idx).trim();
-                const desc = content.substring(idx + 1).trim();
-                if (ans && desc) {
-                    parsed.push({ type: 'multiple_choice', description: desc, answer: ans, options: [ans, 'Opção 2', 'Opção 3', 'Opção 4'] });
-                }
-            }
-        } else if (ankiMatch) {
-            const content = ankiMatch[1].trim();
-            const idx = content.indexOf(':');
-            if (idx !== -1) {
-                const front = content.substring(0, idx).trim();
-                const back = content.substring(idx + 1).trim();
-                if (front && back) parsed.push({ type: 'anki', description: front, answer: back });
-            }
-        } else {
-            const content = openMatch ? openMatch[1].trim() : line;
-            const idx = content.indexOf(':');
-            if (idx !== -1) {
-                // Consistent with Modal 1.2: Resposta : Pergunta
-                const ans = content.substring(0, idx).trim();
-                const desc = content.substring(idx + 1).trim();
-                if (ans && desc) parsed.push({ type: 'open', description: desc, answer: ans });
-            }
-        }
-    }
-    return parsed;
+    return parseStructuredTxtCards(text, { includeDivisor: false });
 }
 
 function readFileAsText(file) {
@@ -711,7 +639,8 @@ function toggleCardSelection(cardId, isChecked) {
         selectedCardIds.delete(cardId);
     }
 
-    const cardEl = leftCardsList?.querySelector(`[data-id="${cardId}"]`);
+    const safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') ? CSS.escape(String(cardId)) : String(cardId).replace(/["\\]/g, '\\$&');
+    const cardEl = leftCardsList?.querySelector(`[data-id="${safeId}"]`);
     if (cardEl) {
         if (isChecked) {
             cardEl.classList.add('border-blue-400', 'ring-2', 'ring-blue-500/20');
@@ -868,7 +797,8 @@ function handleTransferSelectedCards() {
     const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (prefersReducedMotion) {
         selectedCardIds.forEach(id => {
-            const el = leftCardsList?.querySelector(`[data-id="${id}"]`);
+            const safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') ? CSS.escape(String(id)) : String(id).replace(/["\\]/g, '\\$&');
+            const el = leftCardsList?.querySelector(`[data-id="${safeId}"]`);
             if (el) el.remove();
         });
         uploadedCards = uploadedCards.filter(c => !selectedCardIds.has(c.id));
@@ -974,7 +904,8 @@ function handleTransferSelectedCards() {
     setTimeout(() => {
         // Remove os elementos selecionados do DOM no deck da esquerda (cards somem sem animação)
         selectedCardIds.forEach(id => {
-            const el = leftCardsList?.querySelector(`[data-id="${id}"]`);
+            const safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') ? CSS.escape(String(id)) : String(id).replace(/["\\]/g, '\\$&');
+            const el = leftCardsList?.querySelector(`[data-id="${safeId}"]`);
             if (el) el.remove();
         });
 
@@ -1305,7 +1236,8 @@ function handleSaveCardEdit() {
     saveNotebookDataToStorage(nbData);
 
     // 3. Atualiza na UI do cartão na direita se existir
-    const cardEl = rightCardsList?.querySelector(`[data-id="${editingCardId}"]`);
+    const safeEditingId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') ? CSS.escape(String(editingCardId)) : String(editingCardId).replace(/["\\]/g, '\\$&');
+    const cardEl = rightCardsList?.querySelector(`[data-id="${safeEditingId}"]`);
     if (cardEl) {
         const descView = cardEl.querySelector('.card-desc-view');
         const ansView = cardEl.querySelector('.card-ans-view');
@@ -1751,7 +1683,8 @@ function handleModalDeleteCard(cardId, cardEl) {
     sessionAddedCards = sessionAddedCards.filter(c => c.id !== cardId);
 
     // 3. Remove da lista da direita (rightCardsList) se estiver renderizado lá
-    const rightEl = rightCardsList?.querySelector(`[data-id="${cardId}"]`);
+    const safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') ? CSS.escape(String(cardId)) : String(cardId).replace(/["\\]/g, '\\$&');
+    const rightEl = rightCardsList?.querySelector(`[data-id="${safeId}"]`);
     if (rightEl) {
         rightEl.remove();
         if (rightCardsCountBadge) {

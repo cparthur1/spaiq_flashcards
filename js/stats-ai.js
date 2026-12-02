@@ -84,10 +84,35 @@ export function getStoredAiCategories() {
     }
 }
 
+function pruneAiCategories(data) {
+    if (!data || typeof data !== 'object') return data;
+    const pruned = { ...data };
+    const pruneRecord = (obj, maxEntries) => {
+        if (!obj || typeof obj !== 'object') return obj;
+        const keys = Object.keys(obj);
+        if (keys.length <= maxEntries) return obj;
+        const next = {};
+        for (const k of keys.slice(keys.length - maxEntries)) {
+            next[k] = obj[k];
+        }
+        return next;
+    };
+    pruned.cardTopicsBySignature = pruneRecord(pruned.cardTopicsBySignature, 1500);
+    pruned.cardSubjectsBySignature = pruneRecord(pruned.cardSubjectsBySignature, 1500);
+    pruned.knownTopicsByDeck = pruneRecord(pruned.knownTopicsByDeck, 30);
+    pruned.cardTopicsByDeck = pruneRecord(pruned.cardTopicsByDeck, 30);
+    pruned.deckSubjectMap = pruneRecord(pruned.deckSubjectMap, 60);
+    if (Array.isArray(pruned.knownSubjects) && pruned.knownSubjects.length > 60) {
+        pruned.knownSubjects = pruned.knownSubjects.slice(-60);
+    }
+    return pruned;
+}
+
 export function saveStoredAiCategories(data) {
     try {
-        cachedAiCategories = data || null;
-        localStorage.setItem(AI_CATEGORIES_KEY, encodeStoragePayload(data));
+        const bounded = pruneAiCategories(data);
+        cachedAiCategories = bounded || null;
+        localStorage.setItem(AI_CATEGORIES_KEY, encodeStoragePayload(bounded));
         debouncedSyncSlotsToCloud();
     } catch (e) {
         console.error("Erro ao salvar categorias de IA no localStorage:", e);
@@ -236,15 +261,36 @@ REGRAS CRÍTICAS E OBRIGATÓRIAS:
                 }
             }
 
-            // Fallback parse if model returned JSON directly in text
+            // Balanced fallback parse if model returned JSON directly in text
             if (!functionCall && candidate.content?.parts?.[0]?.text) {
                 try {
                     const text = candidate.content.parts[0].text;
-                    const jsonMatch = text.match(/\{[\s\S]*\}/);
-                    if (jsonMatch) {
-                        const parsed = JSON.parse(jsonMatch[0]);
-                        if (parsed.deckSubjects && parsed.cardTopics) {
-                            functionCall = { args: parsed };
+                    let depth = 0;
+                    let inStr = false;
+                    let esc = false;
+                    let startIdx = -1;
+                    for (let i = 0; i < text.length; i++) {
+                        const ch = text[i];
+                        if (esc) { esc = false; continue; }
+                        if (ch === '\\' && inStr) { esc = true; continue; }
+                        if (ch === '"') { inStr = !inStr; continue; }
+                        if (!inStr) {
+                            if (ch === '{') {
+                                if (depth === 0) startIdx = i;
+                                depth++;
+                            } else if (ch === '}') {
+                                depth--;
+                                if (depth === 0 && startIdx !== -1) {
+                                    try {
+                                        const parsed = JSON.parse(text.slice(startIdx, i + 1));
+                                        if (parsed && parsed.deckSubjects && parsed.cardTopics) {
+                                            functionCall = { args: parsed };
+                                            break;
+                                        }
+                                    } catch (_) {}
+                                    startIdx = -1;
+                                }
+                            }
                         }
                     }
                 } catch (e) {

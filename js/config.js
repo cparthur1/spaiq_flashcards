@@ -1,6 +1,8 @@
 // --- SHARED CONFIGURATION ---
 // Suppress Tailwind Play CDN production warning
 (function () {
+    if (window.__tailwindWarnPatched) return;
+    window.__tailwindWarnPatched = true;
     const origWarn = console.warn;
     console.warn = function (...args) {
         if (typeof args[0] === 'string' && args[0].includes('cdn.tailwindcss.com should not be used in production')) {
@@ -25,3 +27,6 @@ window.tailwind.config = {
 
 // Stripe Client Configuration
 window.STRIPE_PUBLISHABLE_KEY = window.STRIPE_PUBLISHABLE_KEY || 'pk_live_51UWEHsRynl9tIFFYm32d9vyXApB9FLeUcI5oNBuaCwkkxA0yc0pAVjKioRBO0Zy8j7CVQU6LSp09mM5Lss3EaDNg00qvRJ4VIT';
+
+// Optional Cloudflare Turnstile Public Site Key for unauthenticated free AI deck trials
+window.TURNSTILE_SITE_KEY = window.TURNSTILE_SITE_KEY || '';

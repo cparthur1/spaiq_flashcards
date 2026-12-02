@@ -16,11 +16,14 @@ let syncTimeout = null;
 let syncIdleId = null;
 let isSyncInFlight = false;
 let hasPendingSync = false;
+let syncSessionEpoch = 0;
+let isSessionClearing = false;
 
 /**
  * Debounced sync to coalesce rapid card answers and run after animations & falling balls settle
  */
 export function debouncedSyncSlotsToCloud(delay = 3500) {
+  if (isSessionClearing) return;
   if (syncTimeout) {
     clearTimeout(syncTimeout);
     syncTimeout = null;
@@ -29,13 +32,17 @@ export function debouncedSyncSlotsToCloud(delay = 3500) {
     cancelIdleCallback(syncIdleId);
     syncIdleId = null;
   }
+  const scheduledEpoch = syncSessionEpoch;
   const effectiveDelay = Math.max(delay || 0, 2800);
   syncTimeout = setTimeout(() => {
     syncTimeout = null;
+    if (isSessionClearing || scheduledEpoch !== syncSessionEpoch) return;
     if (typeof requestIdleCallback === 'function') {
       syncIdleId = requestIdleCallback(() => {
         syncIdleId = null;
-        syncSlotsToCloud();
+        if (!isSessionClearing && scheduledEpoch === syncSessionEpoch) {
+          syncSlotsToCloud();
+        }
       }, { timeout: 2000 });
     } else {
       syncSlotsToCloud();
@@ -58,6 +65,7 @@ let lastCloudSyncedStatsRaw = '';
 let cachedCompactedStatsForCloud = null;
 const directWriteForbiddenDocs = new Set();
 let backendSyncCooldownUntil = 0;
+let cloudHydratedForUid = null;
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
@@ -116,6 +124,11 @@ export function saveLocalSlots(slots) {
     return true;
   } catch (e) {
     console.error('Erro ao salvar slots locais:', e);
+    if (e && (e.name === 'QuotaExceededError' || e.code === 22 || e.code === 1014)) {
+      import('./dialogs.js')
+        .then(m => m.appAlert(t('storage_quota_exceeded'), { variant: 'warning' }))
+        .catch(() => {});
+    }
     return false;
   }
 }
@@ -545,7 +558,7 @@ export function promptSlotSelectionForReplacement({
 
     const modal = document.createElement('div');
     modal.id = 'slot-replacement-modal';
-    modal.className = 'fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[9999] p-4 transition-opacity duration-200';
+    modal.className = 'fixed inset-0 bg-black/60 opacity-0 flex items-center justify-center z-[9999] p-4 transition-opacity duration-200';
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-labelledby', 'slot-replacement-modal-title');
@@ -621,13 +634,17 @@ export function promptSlotSelectionForReplacement({
     `;
 
     document.body.appendChild(modal);
+    requestAnimationFrame(() => {
+      modal.classList.remove('opacity-0');
+    });
 
     let isResolved = false;
     const cleanup = (chosenIndex) => {
       if (isResolved) return;
       isResolved = true;
       document.removeEventListener('keydown', handleKeyDown);
-      modal.remove();
+      modal.classList.add('opacity-0');
+      setTimeout(() => modal.remove(), 170);
       resolve(chosenIndex);
     };
 
@@ -993,8 +1010,12 @@ export function mergeStatsData(local, cloud) {
   const cloudUpdated = Number(cloud.updatedAt) || Number(cloud.currentSession?.lastActiveTime) || 0;
   
   let currentSession = local.currentSession;
-  if (cloud.currentSession && (!currentSession || (cloudUpdated > localUpdated && !cloud.currentSession.completed))) {
-    currentSession = cloud.currentSession;
+  if (cloud.currentSession) {
+    const cloudCards = Number(cloud.currentSession.cardsAnswered) || 0;
+    const localCards = Number(currentSession?.cardsAnswered) || 0;
+    if (!currentSession || (cloudUpdated > localUpdated && !cloud.currentSession.completed) || (cloudCards > localCards && !cloud.currentSession.completed)) {
+      currentSession = cloud.currentSession;
+    }
   }
 
   return {
@@ -1147,6 +1168,7 @@ export function syncActiveSlotState(passedPayload = null) {
  * Synchronize slots, settings, daily streak, and user progress to Firestore instantaneously
  */
 export async function syncSlotsToCloud() {
+  if (isSessionClearing) return;
   if (syncTimeout) {
     clearTimeout(syncTimeout);
     syncTimeout = null;
@@ -1158,9 +1180,26 @@ export async function syncSlotsToCloud() {
   const user = auth.currentUser;
   if (!user) return;
 
+  // Enforce strict local session UID isolation across all pages before pushing to Firestore
+  const activeUid = localStorage.getItem('spaiq_active_uid');
+  if (activeUid && activeUid !== user.uid) {
+    clearUserLocalSessionData();
+    localStorage.setItem('spaiq_active_uid', user.uid);
+    return;
+  }
+  if (!activeUid) {
+    localStorage.setItem('spaiq_active_uid', user.uid);
+  }
+
   // Crucial: Cloud account backup sync is exclusively for Pro users. Non-pro users use local storage + direct link shares.
   if (!isUserPro(user)) {
     return;
+  }
+
+  // Ensure initial cloud merge ("most recent decks and highest stats") runs BEFORE any local push can overwrite cloud data
+  if (cloudHydratedForUid !== user.uid) {
+    await loadSlotsFromCloud();
+    if (isSessionClearing || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
   }
 
   if (isSyncInFlight) {
@@ -1168,8 +1207,10 @@ export async function syncSlotsToCloud() {
     return;
   }
 
+  const startEpoch = syncSessionEpoch;
   isSyncInFlight = true;
   try {
+    if (isSessionClearing || startEpoch !== syncSessionEpoch) return;
     const now = Date.now();
     const activeMode = localStorage.getItem(ACTIVE_MODE_KEY) || 'normal';
     const slots = getLocalSlots();
@@ -1433,6 +1474,7 @@ export async function loadSlotsFromCloud() {
     return false;
   }
 
+  cloudHydratedForUid = user.uid;
   try {
     const cloudData = await getCloudSlots();
     if (!cloudData || cloudData.syncDisabled) return false;
@@ -1499,7 +1541,7 @@ export function applyCloudSlotsData(cloudData, { isRealtime = false, outDetails 
     for (let i = 0; i < 3; i++) {
       const cloudSlot = cloudData.deckSlots.find(s => s.slotIndex === i);
       const localSlot = localSlots[i];
-      const localUpdatedAt = Number(localSlot?.updatedAt) || 0;
+      const localUpdatedAt = Number(localSlot?.updatedAt || localSlot?.deckData?.updatedAt) || 0;
       const localDeletedAt = Number(localStorage.getItem(`flashcards_slot_${i}_deleted_at`)) || Number(localSlot?.deletedAt) || 0;
 
       if (cloudSlot) {
@@ -1663,21 +1705,33 @@ export function applyCloudSlotsData(cloudData, { isRealtime = false, outDetails 
     hasNewerLocalState = true;
   }
 
-  // Synchronize Stats (merging history and allTime)
+  // Synchronize Stats (respecting stats reset tombstone & removing duplicate legacy storage write)
+  const localStatsResetAt = Number(localStorage.getItem('flashcards_stats_reset_at')) || 0;
   if (cloudData.stats && typeof cloudData.stats === 'object' && Object.keys(cloudData.stats).length > 0) {
     try {
-      let localStats = null;
-      const statsRaw = localStorage.getItem('flashcards_stats') || localStorage.getItem('flashcardsStats');
-      if (statsRaw) localStats = JSON.parse(statsRaw);
+      const cloudStatsResetAt = Number(cloudData.stats.resetAt) || 0;
+      const cloudStatsUpdatedAt = Number(cloudData.stats.updatedAt) || 0;
+      if (cloudStatsResetAt > localStatsResetAt) {
+        localStorage.removeItem('flashcards_stats');
+        localStorage.removeItem('flashcardsStats');
+        localStorage.setItem('flashcards_stats_reset_at', String(cloudStatsResetAt));
+        hasAnyChanges = true;
+      } else if (localStatsResetAt > cloudStatsUpdatedAt && localStatsResetAt > cloudStatsResetAt) {
+        hasNewerLocalState = true;
+      } else {
+        let localStats = null;
+        const statsRaw = localStorage.getItem('flashcards_stats') || localStorage.getItem('flashcardsStats');
+        if (statsRaw) localStats = JSON.parse(statsRaw);
 
-      const mergedStats = mergeStatsData(localStats, cloudData.stats);
-      localStorage.setItem('flashcards_stats', encodeStoragePayload(mergedStats));
-      localStorage.setItem('flashcardsStats', encodeStoragePayload(mergedStats));
-      hasAnyChanges = true;
+        const mergedStats = mergeStatsData(localStats, cloudData.stats);
+        localStorage.setItem('flashcards_stats', encodeStoragePayload(mergedStats));
+        localStorage.removeItem('flashcardsStats');
+        hasAnyChanges = true;
+      }
     } catch (e) {
       console.warn('Erro ao sincronizar estatísticas:', e);
     }
-  } else if (localStorage.getItem('flashcards_stats') || localStorage.getItem('flashcardsStats')) {
+  } else if (localStorage.getItem('flashcards_stats') || localStorage.getItem('flashcardsStats') || localStatsResetAt > 0) {
     hasNewerLocalState = true;
   }
 
@@ -1723,28 +1777,26 @@ export function applyCloudSlotsData(cloudData, { isRealtime = false, outDetails 
  */
 export function compactStatsForCloud(rawStats, rawLengthHint = 0) {
   if (!rawStats || typeof rawStats !== 'object') return {};
+  const MAX_CLOUD_STATS_BYTES = 850000;
   try {
-    // Fast-path: if caller already knows serialized length is well under 750KB and history is bounded, skip JSON.stringify!
     if (rawLengthHint > 0 && rawLengthHint <= 750000 && (!Array.isArray(rawStats.history) || rawStats.history.length <= 50)) {
       return rawStats;
     }
 
-    const initialSerialized = rawLengthHint > 0 ? null : JSON.stringify(rawStats);
-    const initialLen = rawLengthHint > 0 ? rawLengthHint : initialSerialized.length;
+    const initialLen = rawLengthHint > 0 ? rawLengthHint : JSON.stringify(rawStats).length;
     if (initialLen <= 750000 && (!Array.isArray(rawStats.history) || rawStats.history.length <= 50)) {
       return rawStats;
     }
 
-    // Single-pass O(N) compaction (never call JSON.stringify inside a loop!)
-    if (Array.isArray(rawStats.history)) {
-      if (rawStats.history.length > 50) {
-        rawStats.history = rawStats.history
-          .slice()
+    const working = JSON.parse(JSON.stringify(rawStats));
+    if (Array.isArray(working.history)) {
+      if (working.history.length > 50) {
+        working.history = working.history
           .sort((a, b) => (b?.startTime || 0) - (a?.startTime || 0))
           .slice(0, 50);
       }
-      for (let i = 0; i < rawStats.history.length; i++) {
-        const sess = rawStats.history[i];
+      for (let i = 0; i < working.history.length; i++) {
+        const sess = working.history[i];
         if (!sess || typeof sess !== 'object') continue;
         if (i >= 5) {
           delete sess.answersLog;
@@ -1754,20 +1806,39 @@ export function compactStatsForCloud(rawStats, rawLengthHint = 0) {
       }
     }
 
-    if (rawStats.currentSession && Array.isArray(rawStats.currentSession.answersLog) && rawStats.currentSession.answersLog.length > 150) {
-      rawStats.currentSession.answersLog = rawStats.currentSession.answersLog.slice(-150);
+    if (working.currentSession && Array.isArray(working.currentSession.answersLog) && working.currentSession.answersLog.length > 150) {
+      working.currentSession.answersLog = working.currentSession.answersLog.slice(-150);
     }
 
-    const compactedJson = encodeStoragePayload(rawStats);
-    // Persist the compacted stats back to localStorage so future calls are immediately fast!
+    // Iterative trimming guard: strictly stay below Firestore 1 MiB ceiling even with dense strugglingCards
+    let serialized = encodeStoragePayload(working);
+    if (serialized.length > MAX_CLOUD_STATS_BYTES && Array.isArray(working.history)) {
+      for (let i = working.history.length - 1; i >= 0 && serialized.length > MAX_CLOUD_STATS_BYTES; i--) {
+        const sess = working.history[i];
+        if (!sess || typeof sess !== 'object') continue;
+        delete sess.answersLog;
+        delete sess.cardAnswers;
+        delete sess.strugglingCards;
+        serialized = encodeStoragePayload(working);
+      }
+      while (working.history.length > 5 && serialized.length > MAX_CLOUD_STATS_BYTES) {
+        working.history.pop();
+        serialized = encodeStoragePayload(working);
+      }
+    }
+    if (serialized.length > MAX_CLOUD_STATS_BYTES && working.currentSession) {
+      delete working.currentSession.answersLog;
+      serialized = encodeStoragePayload(working);
+    }
+
     try {
-      localStorage.setItem('flashcards_stats', compactedJson);
-      localStorage.setItem('flashcardsStats', compactedJson);
-      lastCloudSyncedStatsRaw = compactedJson;
-      cachedCompactedStatsForCloud = rawStats;
+      localStorage.setItem('flashcards_stats', serialized);
+      localStorage.removeItem('flashcardsStats');
+      lastCloudSyncedStatsRaw = serialized;
+      cachedCompactedStatsForCloud = working;
     } catch (_) {}
 
-    return rawStats;
+    return working;
   } catch (e) {
     return rawStats;
   }
@@ -1904,8 +1975,10 @@ function attachRealtimeUserSnapshot(user) {
 
   try {
     subscribedUserUid = user.uid;
+    const listenerEpoch = syncSessionEpoch;
     const userDocRef = doc(db, 'users', user.uid);
     userDocUnsubscribe = onSnapshot(userDocRef, async (snap) => {
+      if (isSessionClearing || listenerEpoch !== syncSessionEpoch || subscribedUserUid !== user.uid) return;
       // Ignore local optimistic writes
       if (snap.metadata?.hasPendingWrites) return;
       if (!snap.exists()) return;
@@ -1919,7 +1992,9 @@ function attachRealtimeUserSnapshot(user) {
       }
 
       try {
+        cloudHydratedForUid = user.uid;
         const hydratedData = await hydrateCloudUserDoc(data, user.uid);
+        if (isSessionClearing || listenerEpoch !== syncSessionEpoch || subscribedUserUid !== user.uid) return;
         const syncDetails = { hasSlotChanges: false, hasDeckChanges: false, hasAnyChanges: false };
         const hasChanges = applyCloudSlotsData(hydratedData, { isRealtime: true, outDetails: syncDetails });
         if (hasChanges) {
@@ -1966,6 +2041,11 @@ export function initRealtimeCloudSync() {
       attachRealtimeUserSnapshot(null);
       return;
     }
+    const prevUid = localStorage.getItem('spaiq_active_uid');
+    if (prevUid && prevUid !== user.uid) {
+      clearUserLocalSessionData();
+    }
+    localStorage.setItem('spaiq_active_uid', user.uid);
     if (isUserPro(user)) {
       attachRealtimeUserSnapshot(user);
     }
@@ -1986,6 +2066,9 @@ export function initRealtimeCloudSync() {
  * so signing out or switching accounts never leaks one user's data into another account.
  */
 export function clearUserLocalSessionData() {
+  syncSessionEpoch += 1;
+  isSessionClearing = true;
+  cloudHydratedForUid = null;
   if (syncTimeout) {
     clearTimeout(syncTimeout);
     syncTimeout = null;
@@ -1995,6 +2078,12 @@ export function clearUserLocalSessionData() {
     syncIdleId = null;
   }
   hasPendingSync = false;
+
+  if (userDocUnsubscribe) {
+    try { userDocUnsubscribe(); } catch (_) {}
+    userDocUnsubscribe = null;
+  }
+  subscribedUserUid = null;
 
   cachedLocalSlots = null;
   lastSyncedSlotSignature = '';
@@ -2017,7 +2106,22 @@ export function clearUserLocalSessionData() {
       NOTEBOOK_KEY,
       'flashcards_stats',
       'flashcardsStats',
+      'flashcards_stats_reset_at',
+      'flashcards_ai_categories',
       'flashcards_daily_streak',
+      'flashcards_pomodoro_settings',
+      'flashcards_notifications_settings',
+      'flashcards_header_pinned_stats_deck',
+      'flashcards_header_pinned_stats',
+      'flashcards_header_pinned_stats_notebook',
+      'flashcards_ai_enabled',
+      'flashcardsHapticEnabled',
+      'flashcardsSoundEnabled',
+      'flashcardsAnimationsEnabled',
+      'flashcards_pomodoro_enabled',
+      'flashcards_notebook_daily_goal',
+      'flashcards_notebook_scheduler',
+      'flashcards_settings_updated_at',
       'flashcards_notebook_share_slug',
       'flashcards_notebook_deleted_at',
       'flashcards_slot_0_deleted_at',
@@ -2035,12 +2139,25 @@ export function clearUserLocalSessionData() {
     ];
     keysToRemove.forEach(k => localStorage.removeItem(k));
 
-    // Remove all per-uid pro caches
+    // Remove all per-uid pro caches & per-day notification sent markers
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
-      if (k && k.startsWith('spaiq_pro_cache_')) {
+      if (k && (k.startsWith('spaiq_pro_cache_') || k.startsWith('flashcards_notif_sent_'))) {
         localStorage.removeItem(k);
       }
+    }
+  } catch (e) {}
+
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.clear();
+    }
+  } catch (e) {}
+
+  try {
+    if (typeof indexedDB !== 'undefined' && typeof indexedDB.deleteDatabase === 'function') {
+      indexedDB.deleteDatabase('spaiq_flashcards_db');
+      indexedDB.deleteDatabase('flashcards_vault');
     }
   } catch (e) {}
 
@@ -2049,6 +2166,7 @@ export function clearUserLocalSessionData() {
       detail: { hasSlotChanges: true, hasDeckChanges: true, source: 'session-cleared' }
     }));
   } catch (e) {}
+  isSessionClearing = false;
 }
 
 registerSignOutCleanup(clearUserLocalSessionData);

@@ -5,6 +5,57 @@
 import { getGoogleAdminAccessToken } from './google-auth.js';
 
 const FIRESTORE_BASE = 'https://firestore.googleapis.com/v1';
+const FIRESTORE_TIMEOUT_MS = 10000;
+
+function fetchWithTimeout(url, options = {}, timeoutMs = FIRESTORE_TIMEOUT_MS) {
+  if (!options.signal && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+  }
+  return fetch(url, options);
+}
+
+/**
+ * Expands dot-separated field paths (e.g., 'subscription.status') into nested objects
+ * so Firestore REST payloads always match updateMask.fieldPaths.
+ */
+export function expandDottedFields(obj) {
+  const root = {};
+  if (!obj || typeof obj !== 'object') return root;
+  const blocked = new Set(['__proto__', 'constructor', 'prototype']);
+
+  for (const [key, val] of Object.entries(obj)) {
+    if (val === undefined) continue;
+    if (!key.includes('.')) {
+      if (blocked.has(key)) continue;
+      if (val && typeof val === 'object' && !Array.isArray(val) && root[key] && typeof root[key] === 'object' && !Array.isArray(root[key])) {
+        root[key] = { ...root[key], ...val };
+      } else {
+        root[key] = val;
+      }
+      continue;
+    }
+
+    const parts = key.split('.').filter(Boolean);
+    if (parts.length === 0 || parts.some(p => blocked.has(p))) continue;
+    let cursor = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const part = parts[i];
+      if (!cursor[part] || typeof cursor[part] !== 'object' || Array.isArray(cursor[part])) {
+        cursor[part] = {};
+      }
+      cursor = cursor[part];
+    }
+    const leaf = parts[parts.length - 1];
+    cursor[leaf] = val;
+  }
+  return root;
+}
+
+export async function sha256Hex(value) {
+  const bytes = new TextEncoder().encode(String(value || ''));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
 
 /**
  * Validates Firestore document / user IDs so undefined/null/traversal values can never be read or written.
@@ -37,7 +88,7 @@ export function getServiceAccount(env) {
 /**
  * Convert plain JS object to Firestore field format
  */
-function toFirestoreFields(obj) {
+export function toFirestoreFields(obj) {
   const fields = {};
   for (const [key, val] of Object.entries(obj)) {
     if (val === undefined) {
@@ -70,7 +121,7 @@ function toFirestoreFields(obj) {
 /**
  * Convert Firestore field format back to plain JS object
  */
-function fromFirestoreFields(fields) {
+export function fromFirestoreFields(fields) {
   if (!fields) return {};
   const obj = {};
   for (const [key, val] of Object.entries(fields)) {
@@ -79,9 +130,7 @@ function fromFirestoreFields(fields) {
     else if ('integerValue' in val) obj[key] = parseInt(val.integerValue, 10);
     else if ('doubleValue' in val) obj[key] = val.doubleValue;
     else if ('nullValue' in val) {
-      if (key !== 'dueStep') {
-        obj[key] = null;
-      }
+      obj[key] = null;
     }
     else if ('mapValue' in val) obj[key] = fromFirestoreFields(val.mapValue.fields);
     else if ('arrayValue' in val) {
@@ -92,16 +141,16 @@ function fromFirestoreFields(fields) {
 }
 
 /**
- * Get user document from Firestore
+ * Fetch user document together with Firestore updateTime metadata for optimistic concurrency control.
  */
-export async function getUserDocument(serviceAccountConfig, uid) {
+export async function getUserDocumentWithMeta(serviceAccountConfig, uid) {
   const validUid = assertValidFirestoreId(uid, 'uid');
   const token = await getGoogleAdminAccessToken(serviceAccountConfig);
   const projectId = encodeURIComponent(serviceAccountConfig.project_id);
   const safeUid = encodeURIComponent(validUid);
   const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents/users/${safeUid}`;
 
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     headers: { 'Authorization': `Bearer ${token}` }
   });
 
@@ -114,26 +163,45 @@ export async function getUserDocument(serviceAccountConfig, uid) {
   }
 
   const data = await res.json();
-  return fromFirestoreFields(data.fields);
+  return {
+    data: fromFirestoreFields(data.fields),
+    updateTime: data.updateTime || null
+  };
 }
 
 /**
- * Update or patch user document in Firestore
+ * Get user document from Firestore
  */
-export async function updateUserDocument(serviceAccountConfig, uid, fieldsToUpdate) {
+export async function getUserDocument(serviceAccountConfig, uid) {
+  const meta = await getUserDocumentWithMeta(serviceAccountConfig, uid);
+  return meta ? meta.data : null;
+}
+
+/**
+ * Update or patch user document in Firestore.
+ * Expands dot-separated field paths to nested objects so payload fields always match updateMask.fieldPaths.
+ */
+export async function updateUserDocument(serviceAccountConfig, uid, fieldsToUpdate, options = {}) {
   const validUid = assertValidFirestoreId(uid, 'uid');
   const token = await getGoogleAdminAccessToken(serviceAccountConfig);
   const projectId = encodeURIComponent(serviceAccountConfig.project_id);
   const safeUid = encodeURIComponent(validUid);
 
-  const updateMask = Object.keys(fieldsToUpdate)
-    .map(key => `updateMask.fieldPaths=${encodeURIComponent(key)}`)
-    .join('&');
+  const params = Object.keys(fieldsToUpdate)
+    .filter(key => fieldsToUpdate[key] !== undefined)
+    .map(key => `updateMask.fieldPaths=${encodeURIComponent(key)}`);
 
-  const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents/users/${safeUid}?${updateMask}`;
-  const firestoreFields = toFirestoreFields(fieldsToUpdate);
+  if (options.updateTime) {
+    params.push(`currentDocument.updateTime=${encodeURIComponent(options.updateTime)}`);
+  } else if (options.exists === false) {
+    params.push('currentDocument.exists=false');
+  }
 
-  const res = await fetch(url, {
+  const query = params.join('&');
+  const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents/users/${safeUid}${query ? `?${query}` : ''}`;
+  const firestoreFields = toFirestoreFields(expandDottedFields(fieldsToUpdate));
+
+  const res = await fetchWithTimeout(url, {
     method: 'PATCH',
     headers: {
       'Authorization': `Bearer ${token}`,
@@ -142,9 +210,16 @@ export async function updateUserDocument(serviceAccountConfig, uid, fieldsToUpda
     body: JSON.stringify({ fields: firestoreFields })
   });
 
-  if (res.status === 404) {
+  if (res.status === 409 || res.status === 412) {
+    const errText = await res.text();
+    const conflictErr = new Error(`Conflito de concorrência ao atualizar usuário no Firestore: ${errText}`);
+    conflictErr.code = 'CONFLICT';
+    throw conflictErr;
+  }
+
+  if (res.status === 404 && !options.updateTime) {
     // Document does not exist yet; create it directly
-    return await setDocument(serviceAccountConfig, 'users', uid, fieldsToUpdate);
+    return await setDocument(serviceAccountConfig, 'users', validUid, fieldsToUpdate, options.exists === false ? { exists: false } : {});
   }
 
   if (!res.ok) {
@@ -155,8 +230,65 @@ export async function updateUserDocument(serviceAccountConfig, uid, fieldsToUpda
   return await res.json();
 }
 
+async function runQueryDocumentsByField(serviceAccountConfig, collectionId, fieldPath, stringValue, limit = 500) {
+  const token = await getGoogleAdminAccessToken(serviceAccountConfig);
+  const projectId = encodeURIComponent(serviceAccountConfig.project_id);
+  const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents:runQuery`;
+
+  const query = {
+    structuredQuery: {
+      from: [{ collectionId }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath },
+          op: 'EQUAL',
+          value: { stringValue }
+        }
+      },
+      limit
+    }
+  };
+
+  const res = await fetchWithTimeout(url, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(query)
+  });
+
+  if (res.status === 404) {
+    return [];
+  }
+  if (!res.ok) {
+    const err = await res.text();
+    throw new Error(`Erro ao consultar coleção ${collectionId} no Firestore: ${err}`);
+  }
+
+  const results = await res.json();
+  if (!Array.isArray(results)) return [];
+
+  const docs = [];
+  for (const row of results) {
+    if (!row?.document?.name) continue;
+    const parts = row.document.name.split('/');
+    docs.push({
+      id: parts[parts.length - 1],
+      data: fromFirestoreFields(row.document.fields)
+    });
+  }
+  return docs;
+}
+
+function assertDeleteResponseOk(res, label) {
+  if (res && !res.ok && res.status !== 404) {
+    throw new Error(`Falha ao remover ${label} no Firestore (status ${res.status})`);
+  }
+}
+
 /**
- * Delete user document and associated decks/shares from Firestore
+ * Delete user document and all associated decks, shares, stats, and API keys from Firestore
  */
 export async function deleteUserDocument(serviceAccountConfig, uid) {
   const validUid = assertValidFirestoreId(uid, 'uid');
@@ -165,33 +297,74 @@ export async function deleteUserDocument(serviceAccountConfig, uid) {
   const safeUid = encodeURIComponent(validUid);
   const userUrl = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents/users/${safeUid}`;
 
-  // First fetch user doc to find deck IDs and API keys
-  const userDoc = await getUserDocument(serviceAccountConfig, uid);
-  const cleanupTasks = [
-    deleteDeckDocument(serviceAccountConfig, `notebook_${uid}`).catch(() => {}),
-    deleteDocument(serviceAccountConfig, 'user_stats', uid).catch(() => {})
-  ];
+  const [userDoc, ownedDecks, ownedFlashcardsShares, ownedGoritShares] = await Promise.all([
+    getUserDocument(serviceAccountConfig, validUid),
+    runQueryDocumentsByField(serviceAccountConfig, 'decks', 'ownerUid', validUid).catch(() => []),
+    runQueryDocumentsByField(serviceAccountConfig, 'shares', 'ownerUid', validUid).catch(() => []),
+    runQueryDocumentsByField(serviceAccountConfig, 'shares', 'sharedBy.uid', validUid).catch(() => [])
+  ]);
 
-  if (userDoc?.deckSlots && Array.isArray(userDoc.deckSlots)) {
-    for (const slot of userDoc.deckSlots) {
-      if (slot.deckId) {
-        cleanupTasks.push(deleteDeckDocument(serviceAccountConfig, slot.deckId).catch(() => {}));
-      }
+  const sharesById = new Map();
+  for (const s of [...ownedFlashcardsShares, ...ownedGoritShares]) {
+    if (s?.id && !sharesById.has(s.id)) {
+      sharesById.set(s.id, s);
     }
   }
+  const ownedShares = Array.from(sharesById.values());
 
-  // Delete API key if present
+  const deckIds = new Set([`notebook_${validUid}`]);
+  if (userDoc?.deckSlots && Array.isArray(userDoc.deckSlots)) {
+    for (const slot of userDoc.deckSlots) {
+      if (slot?.deckId) deckIds.add(slot.deckId);
+    }
+  }
+  for (const deck of ownedDecks) {
+    if (deck.id) deckIds.add(deck.id);
+  }
+
+  const apiKeyDocIds = new Set();
+  if (userDoc?.apiKeyHash) apiKeyDocIds.add(userDoc.apiKeyHash);
   if (userDoc?.apiKey) {
-    cleanupTasks.push(deleteDocument(serviceAccountConfig, 'api_keys', userDoc.apiKey).catch(() => {}));
+    apiKeyDocIds.add(userDoc.apiKey);
+    apiKeyDocIds.add(await sha256Hex(userDoc.apiKey));
+  }
+
+  const cleanupTasks = [
+    deleteDocument(serviceAccountConfig, 'user_stats', validUid).then(r => assertDeleteResponseOk(r, 'user_stats'))
+  ];
+
+  for (const deckId of deckIds) {
+    cleanupTasks.push(
+      deleteDeckDocument(serviceAccountConfig, deckId).then(r => assertDeleteResponseOk(r, `deck ${deckId}`))
+    );
+  }
+
+  for (const keyId of apiKeyDocIds) {
+    cleanupTasks.push(
+      deleteDocument(serviceAccountConfig, 'api_keys', keyId).then(r => assertDeleteResponseOk(r, 'api_key'))
+    );
+  }
+
+  for (const share of ownedShares) {
+    if (!share?.id) continue;
+    if (share.id.startsWith('gorit-')) {
+      cleanupTasks.push(
+        deleteDocument(serviceAccountConfig, 'shares', share.id).then(r => assertDeleteResponseOk(r, `share ${share.id}`))
+      );
+    } else if (!share.data?.deleted) {
+      cleanupTasks.push(
+        markShareDeleted(serviceAccountConfig, share.id).then(r => assertDeleteResponseOk(r, `share ${share.id}`))
+      );
+    }
   }
 
   await Promise.all(cleanupTasks);
 
-  // Delete the user doc
-  await fetch(userUrl, {
+  const userDeleteRes = await fetchWithTimeout(userUrl, {
     method: 'DELETE',
     headers: { 'Authorization': `Bearer ${token}` }
   });
+  assertDeleteResponseOk(userDeleteRes, `usuário ${validUid}`);
 
   return true;
 }
@@ -202,23 +375,36 @@ export async function deleteUserDocument(serviceAccountConfig, uid) {
 export async function clearUserCloudData(serviceAccountConfig, uid) {
   try {
     const validUid = assertValidFirestoreId(uid, 'uid');
-    const userDoc = await getUserDocument(serviceAccountConfig, validUid);
-    const cleanupTasks = [
-      deleteDeckDocument(serviceAccountConfig, `notebook_${validUid}`).catch(() => {}),
-      deleteDocument(serviceAccountConfig, 'user_stats', validUid).catch(() => {})
-    ];
+    const [userDoc, ownedDecks] = await Promise.all([
+      getUserDocument(serviceAccountConfig, validUid),
+      runQueryDocumentsByField(serviceAccountConfig, 'decks', 'ownerUid', validUid).catch(() => [])
+    ]);
 
+    const deckIds = new Set([`notebook_${validUid}`]);
     if (userDoc?.deckSlots && Array.isArray(userDoc.deckSlots)) {
       for (const slot of userDoc.deckSlots) {
-        if (slot.deckId) {
-          cleanupTasks.push(deleteDeckDocument(serviceAccountConfig, slot.deckId).catch(() => {}));
-        }
+        if (slot?.deckId) deckIds.add(slot.deckId);
       }
     }
+    for (const deck of ownedDecks) {
+      if (deck.id) deckIds.add(deck.id);
+    }
 
-    // Delete API key if present
+    const cleanupTasks = [
+      deleteDocument(serviceAccountConfig, 'user_stats', validUid).catch(() => {})
+    ];
+    for (const deckId of deckIds) {
+      cleanupTasks.push(deleteDeckDocument(serviceAccountConfig, deckId).catch(() => {}));
+    }
+
+    const apiKeyDocIds = new Set();
+    if (userDoc?.apiKeyHash) apiKeyDocIds.add(userDoc.apiKeyHash);
     if (userDoc?.apiKey) {
-      cleanupTasks.push(deleteDocument(serviceAccountConfig, 'api_keys', userDoc.apiKey).catch(() => {}));
+      apiKeyDocIds.add(userDoc.apiKey);
+      apiKeyDocIds.add(await sha256Hex(userDoc.apiKey));
+    }
+    for (const keyId of apiKeyDocIds) {
+      cleanupTasks.push(deleteDocument(serviceAccountConfig, 'api_keys', keyId).catch(() => {}));
     }
 
     await Promise.all(cleanupTasks);
@@ -232,6 +418,7 @@ export async function clearUserCloudData(serviceAccountConfig, uid) {
       dailyStreak: null,
       activeMode: null,
       apiKey: null,
+      apiKeyHash: null,
       apiKeyCreatedAt: null,
       lastSyncedAt: 0
     });
@@ -254,7 +441,7 @@ export async function getDocument(serviceAccountConfig, collectionName, docId) {
   const safeDocId = encodeURIComponent(validDocId);
   const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents/${safeCollection}/${safeDocId}`;
 
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     headers: { 'Authorization': `Bearer ${token}` }
   });
 
@@ -271,24 +458,27 @@ export async function getDocument(serviceAccountConfig, collectionName, docId) {
 /**
  * Set or replace any document in Firestore
  */
-export async function setDocument(serviceAccountConfig, collectionName, docId, fieldsToSet) {
+export async function setDocument(serviceAccountConfig, collectionName, docId, fieldsToSet, options = {}) {
   const validCollection = assertValidFirestoreId(collectionName, 'collectionName');
   const validDocId = assertValidFirestoreId(docId, 'docId');
   const token = await getGoogleAdminAccessToken(serviceAccountConfig);
   const projectId = encodeURIComponent(serviceAccountConfig.project_id);
   const safeCollection = encodeURIComponent(validCollection);
   const safeDocId = encodeURIComponent(validDocId);
-  
-  // In Firestore REST API, updateMask is required for PATCH to create/upsert a document if it doesn't already exist.
-  // Without updateMask, Firestore requires the document to already exist and returns 404 NOT_FOUND.
-  const updateMask = Object.keys(fieldsToSet)
-    .map(key => `updateMask.fieldPaths=${encodeURIComponent(key)}`)
-    .join('&');
-  const querySuffix = updateMask ? `?${updateMask}` : '';
-  const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents/${safeCollection}/${safeDocId}${querySuffix}`;
-  const firestoreFields = toFirestoreFields(fieldsToSet);
 
-  const res = await fetch(url, {
+  const params = Object.keys(fieldsToSet)
+    .filter(key => fieldsToSet[key] !== undefined)
+    .map(key => `updateMask.fieldPaths=${encodeURIComponent(key)}`);
+
+  if (options.exists === false) {
+    params.push('currentDocument.exists=false');
+  }
+
+  const querySuffix = params.length > 0 ? `?${params.join('&')}` : '';
+  const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents/${safeCollection}/${safeDocId}${querySuffix}`;
+  const firestoreFields = toFirestoreFields(expandDottedFields(fieldsToSet));
+
+  const res = await fetchWithTimeout(url, {
     method: 'PATCH',
     headers: {
       'Authorization': `Bearer ${token}`,
@@ -296,6 +486,13 @@ export async function setDocument(serviceAccountConfig, collectionName, docId, f
     },
     body: JSON.stringify({ fields: firestoreFields })
   });
+
+  if (res.status === 409 || res.status === 412) {
+    const err = await res.text();
+    const conflictErr = new Error(`Conflito de documento no Firestore (${collectionName}/${docId}): ${err}`);
+    conflictErr.code = 'CONFLICT';
+    throw conflictErr;
+  }
 
   if (!res.ok) {
     const err = await res.text();
@@ -306,49 +503,68 @@ export async function setDocument(serviceAccountConfig, collectionName, docId, f
 }
 
 /**
- * Find user document by apiKey using runQuery
+ * Atomically create a document only if it does not already exist (currentDocument.exists=false).
+ * Returns { created: true, data } or { created: false, conflict: true }.
+ */
+export async function createDocumentOnce(serviceAccountConfig, collectionName, docId, fieldsToSet) {
+  try {
+    const data = await setDocument(serviceAccountConfig, collectionName, docId, fieldsToSet, { exists: false });
+    return { created: true, conflict: false, data };
+  } catch (err) {
+    if (err?.code === 'CONFLICT') {
+      return { created: false, conflict: true };
+    }
+    throw err;
+  }
+}
+
+/**
+ * Find user document by apiKeyHash (or legacy plaintext apiKey) using runQuery
  */
 export async function findUserByApiKey(serviceAccountConfig, apiKey) {
   const token = await getGoogleAdminAccessToken(serviceAccountConfig);
   const projectId = encodeURIComponent(serviceAccountConfig.project_id);
   const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents:runQuery`;
+  const keyHash = await sha256Hex(apiKey);
 
-  const query = {
-    structuredQuery: {
-      from: [{ collectionId: 'users' }],
-      where: {
-        fieldFilter: {
-          field: { fieldPath: 'apiKey' },
-          op: 'EQUAL',
-          value: { stringValue: apiKey }
-        }
+  for (const [fieldPath, value] of [['apiKeyHash', keyHash], ['apiKey', apiKey]]) {
+    const query = {
+      structuredQuery: {
+        from: [{ collectionId: 'users' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath },
+            op: 'EQUAL',
+            value: { stringValue: value }
+          }
+        },
+        limit: 1
+      }
+    };
+
+    const res = await fetchWithTimeout(url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
       },
-      limit: 1
+      body: JSON.stringify(query)
+    });
+
+    if (!res.ok) {
+      const err = await res.text();
+      console.warn(`[Firestore] Erro ao buscar usuário por ${fieldPath}: ${err}`);
+      continue;
     }
-  };
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(query)
-  });
-
-  if (!res.ok) {
-    const err = await res.text();
-    console.warn(`[Firestore] Erro ao buscar usuário por apiKey: ${err}`);
-    return null;
-  }
-
-  const results = await res.json();
-  if (Array.isArray(results) && results.length > 0 && results[0].document) {
-    const doc = results[0].document;
-    const fields = fromFirestoreFields(doc.fields);
-    const parts = doc.name.split('/');
-    const uid = parts[parts.length - 1];
-    return { uid, ...fields };
+    const results = await res.json();
+    if (Array.isArray(results) && results.length > 0 && results[0].document) {
+      const doc = results[0].document;
+      const fields = fromFirestoreFields(doc.fields);
+      const parts = doc.name.split('/');
+      const uid = parts[parts.length - 1];
+      return { uid, ...fields };
+    }
   }
   return null;
 }
@@ -365,7 +581,7 @@ export async function deleteDocument(serviceAccountConfig, collectionName, docId
   const safeDocId = encodeURIComponent(validDocId);
   const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents/${safeCollection}/${safeDocId}`;
 
-  return await fetch(url, {
+  return await fetchWithTimeout(url, {
     method: 'DELETE',
     headers: { 'Authorization': `Bearer ${token}` }
   });
@@ -381,19 +597,20 @@ export async function deleteDeckDocument(serviceAccountConfig, deckId) {
   const safeDeckId = encodeURIComponent(validDeckId);
   const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents/decks/${safeDeckId}`;
 
-  return await fetch(url, {
+  return await fetchWithTimeout(url, {
     method: 'DELETE',
     headers: { 'Authorization': `Bearer ${token}` }
   });
 }
 
 /**
- * Mark a share as deleted or delete it
+ * Mark a share as deleted
  */
 export async function markShareDeleted(serviceAccountConfig, shareSlug) {
+  const validSlug = assertValidFirestoreId(shareSlug, 'shareSlug');
   const token = await getGoogleAdminAccessToken(serviceAccountConfig);
   const projectId = encodeURIComponent(serviceAccountConfig.project_id);
-  const safeSlug = encodeURIComponent(shareSlug);
+  const safeSlug = encodeURIComponent(validSlug);
   const url = `${FIRESTORE_BASE}/projects/${projectId}/databases/(default)/documents/shares/${safeSlug}`;
 
   // Mark as deleted: true so client can display "Este baralho foi apagado pelo proprietário"
@@ -402,7 +619,7 @@ export async function markShareDeleted(serviceAccountConfig, shareSlug) {
     deletedAt: Date.now()
   });
 
-  return await fetch(`${url}?updateMask.fieldPaths=deleted&updateMask.fieldPaths=deletedAt`, {
+  return await fetchWithTimeout(`${url}?updateMask.fieldPaths=deleted&updateMask.fieldPaths=deletedAt`, {
     method: 'PATCH',
     headers: {
       'Authorization': `Bearer ${token}`,

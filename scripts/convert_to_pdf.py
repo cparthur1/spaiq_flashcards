@@ -242,7 +242,11 @@ chrome_cmd = [
     temp_html
 ]
 
-subprocess.run(chrome_cmd, check=True)
+try:
+    subprocess.run(chrome_cmd, check=True)
+finally:
+    if os.path.exists(temp_html):
+        os.remove(temp_html)
 
 if os.path.exists(pdf_output):
     size = os.path.getsize(pdf_output)
