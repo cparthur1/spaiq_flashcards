@@ -3,6 +3,8 @@
 STRIPE_SECRET_KEY=sk_test_placeholder
 STRIPE_WEBHOOK_SECRET=whsec_placeholder
 STRIPE_PRICE_ID=price_1Q_PLACEHOLDER
+# Optional override for 18-month package (defaults to R$ 67,00 BRL one-time price_data)
+# STRIPE_18M_PRICE_ID=price_1Q_18M_PLACEHOLDER
 
 # Gemini API Keys
 # Default (Google AI Studio)

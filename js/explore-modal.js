@@ -28,6 +28,11 @@ import { appAlert, appConfirm } from './dialogs.js';
 let modalInitialized = false;
 let currentUser = null;
 let userProStatus = null;
+let selectedProPlan = 'pro_18m';
+let activeStripeCheckoutForm = null;
+let stripeMountSeq = 0;
+let activeCheckoutSessionId = null;
+let mountedProPlan = null;
 
 export function isLifetime(user = (currentUser || auth.currentUser), status = null) {
   if (!user) return false;
@@ -168,6 +173,7 @@ export function initExploreModal() {
   window.addEventListener('flashcards:language-change', () => {
     const wrapper = document.getElementById('explore-modal-wrapper');
     if (wrapper) applyTranslations(wrapper);
+    updateProPlanDisplay();
     renderDeckSlots();
     renderNotebookSlot();
   });
@@ -321,6 +327,49 @@ export function openProModal() {
 
 let paymentPollingInterval = null;
 
+function destroyActiveStripeForm() {
+  if (activeStripeCheckoutForm) {
+    try {
+      if (typeof activeStripeCheckoutForm.destroy === 'function') {
+        activeStripeCheckoutForm.destroy();
+      } else if (typeof activeStripeCheckoutForm.unmount === 'function') {
+        activeStripeCheckoutForm.unmount();
+      }
+    } catch (e) {}
+    activeStripeCheckoutForm = null;
+  }
+  mountedProPlan = null;
+  activeCheckoutSessionId = null;
+  const formEl = document.getElementById('checkout-form');
+  if (formEl) formEl.innerHTML = '';
+}
+
+function startProPaymentPolling(sessionId = null) {
+  stopProPaymentPolling();
+  let attempts = 0;
+  const maxAttempts = 40; // ~2 minutes at 3s intervals (covers async Pix confirmation)
+  paymentPollingInterval = setInterval(async () => {
+    attempts += 1;
+    const modal = document.getElementById('pro-subscription-modal');
+    if (!modal || modal.classList.contains('hidden') || attempts > maxAttempts) {
+      stopProPaymentPolling();
+      return;
+    }
+    try {
+      const verifyRes = sessionId ? await verifyPaymentStatus(sessionId).catch(() => null) : null;
+      if (verifyRes?.isPro) {
+        stopProPaymentPolling();
+        const status = await refreshUserProStatus(currentUser, true);
+        renderProModalContent();
+        renderModalContent();
+        if (status?.isPro) {
+          triggerProUnlockCelebration();
+        }
+      }
+    } catch (e) {}
+  }, 3000);
+}
+
 export function stopProPaymentPolling() {
   if (paymentPollingInterval) {
     clearInterval(paymentPollingInterval);
@@ -330,6 +379,8 @@ export function stopProPaymentPolling() {
 
 export function closeProModal() {
   stopProPaymentPolling();
+  stripeMountSeq += 1;
+  destroyActiveStripeForm();
   const proModal = document.getElementById('pro-subscription-modal');
   if (proModal) {
     closeModalWithMotion(proModal, { removeDisplayClass: 'flex' });
@@ -433,7 +484,7 @@ function injectModalHtml() {
       </div>
     </div>
 
-    <!-- PRO SUBSCRIPTION MODAL (R$ 4,99/MÊS) — Checkout Highlighted + Full Benefits Showcase (L217) -->
+    <!-- PRO SUBSCRIPTION MODAL (18 MESES R$ 67,00 PIX/CARTÃO OU R$ 4,99/MÊS) -->
     <div id="pro-subscription-modal" class="hidden fixed inset-0 modal-overlay z-[110] items-center justify-center p-3 sm:p-4 bg-black/60" role="dialog" aria-modal="true" aria-labelledby="pro-modal-title">
       <div class="m3-dialog-card relative w-full max-w-md md:max-w-3xl bg-[var(--md-sys-color-surface-container-lowest)] rounded-[28px] shadow-2xl border border-[var(--md-sys-color-outline-variant)] p-5 sm:p-6 max-h-[92vh] overflow-y-auto custom-scrollbar">
         <button id="close-pro-modal-x-btn" type="button" class="absolute top-4 right-4 p-2 rounded-full hover:bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface-variant)] transition-colors cursor-pointer flex items-center justify-center" title="${t('close')}" aria-label="${t('close')}">
@@ -448,9 +499,30 @@ function injectModalHtml() {
                 <span class="material-symbols-rounded text-2xl">workspace_premium</span>
               </div>
               <h2 id="pro-modal-title" class="text-xl font-bold text-[var(--md-sys-color-on-surface)]" data-i18n="flashcards_pro_title">Flashcards Pro</h2>
-              <div class="mt-2">
-                <span class="text-3xl font-extrabold text-[#3b82f7]">R$ 4,99</span>
-                <span class="text-xs text-[var(--md-sys-color-on-surface-variant)]" data-i18n="per_month">${t('per_month')}</span>
+
+              <!-- Plan Switcher + Dynamic Price -->
+              <div id="pro-plan-selector-wrapper" class="mt-3 space-y-2.5">
+                <div id="pro-plan-tablist" class="pro-plan-tablist" role="tablist" aria-label="${t('pro_plan_selector_label')}" data-i18n-aria-label="pro_plan_selector_label">
+                  <div class="pro-plan-tab-indicator" aria-hidden="true"></div>
+                  <button type="button" id="pro-plan-tab-18m" class="pro-plan-tab-btn" role="tab" aria-selected="true" tabindex="0" data-pro-plan="pro_18m">
+                    <span data-i18n="pro_plan_tab_18m">${t('pro_plan_tab_18m')}</span>
+                    <span class="pro-plan-discount-pill" data-i18n="pro_plan_18m_discount_badge">${t('pro_plan_18m_discount_badge')}</span>
+                  </button>
+                  <button type="button" id="pro-plan-tab-monthly" class="pro-plan-tab-btn" role="tab" aria-selected="false" tabindex="-1" data-pro-plan="pro_monthly">
+                    <span data-i18n="pro_plan_tab_monthly">${t('pro_plan_tab_monthly')}</span>
+                  </button>
+                </div>
+
+                <div class="pt-1">
+                  <div class="flex items-baseline justify-center gap-1.5 flex-wrap">
+                    <span id="pro-plan-price-amount" class="text-3xl font-extrabold text-[#3b82f7]">R$ 67,00</span>
+                    <span id="pro-plan-price-unit" class="text-xs font-medium text-[var(--md-sys-color-on-surface-variant)]">${t('per_18_months_once')}</span>
+                  </div>
+                  <p id="pro-plan-price-subinfo" class="mt-1 inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-full">
+                    <span class="material-symbols-rounded text-[14px] leading-none" aria-hidden="true">qr_code_2</span>
+                    <span>${t('pro_18m_sub_info')}</span>
+                  </p>
+                </div>
               </div>
             </div>
 
@@ -618,6 +690,38 @@ function attachModalEventListeners() {
   document.getElementById('switch-to-pro-from-extra-btn')?.addEventListener('click', () => {
     closeExtraDeckModal();
     openProModal();
+  });
+
+  // Plan selector tabs inside Pro modal (18 months one-time Pix/Card vs Monthly recurring)
+  const planTablist = document.getElementById('pro-plan-tablist');
+  const selectProPlan = (plan) => {
+    const nextPlan = plan === 'pro_monthly' ? 'pro_monthly' : 'pro_18m';
+    if (selectedProPlan === nextPlan) return;
+    selectedProPlan = nextPlan;
+    stopProPaymentPolling();
+    renderProModalContent();
+  };
+
+  planTablist?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-pro-plan]');
+    if (!btn) return;
+    selectProPlan(btn.dataset.proPlan);
+  });
+
+  planTablist?.addEventListener('keydown', (e) => {
+    const tabs = Array.from(planTablist.querySelectorAll('[data-pro-plan]'));
+    const currentIdx = tabs.indexOf(document.activeElement);
+    if (currentIdx === -1) return;
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabs.length - 1;
+    if (nextIdx !== -1) {
+      e.preventDefault();
+      tabs[nextIdx].focus();
+      selectProPlan(tabs[nextIdx].dataset.proPlan);
+    }
   });
 
   // File Upload inside modal
@@ -793,14 +897,61 @@ export function ensureStripeLoaded() {
   return stripeLoadPromise;
 }
 
-async function mountStripeEmbeddedForm() {
+function updateProPlanDisplay() {
+  const tablist = document.getElementById('pro-plan-tablist');
+  const tab18m = document.getElementById('pro-plan-tab-18m');
+  const tabMonthly = document.getElementById('pro-plan-tab-monthly');
+  const priceAmountEl = document.getElementById('pro-plan-price-amount');
+  const priceUnitEl = document.getElementById('pro-plan-price-unit');
+  const priceSubinfoEl = document.getElementById('pro-plan-price-subinfo');
+
+  const isMonthly = selectedProPlan === 'pro_monthly';
+  if (tablist) tablist.classList.toggle('is-second', isMonthly);
+  if (tab18m) {
+    tab18m.setAttribute('aria-selected', String(!isMonthly));
+    tab18m.tabIndex = isMonthly ? -1 : 0;
+  }
+  if (tabMonthly) {
+    tabMonthly.setAttribute('aria-selected', String(isMonthly));
+    tabMonthly.tabIndex = isMonthly ? 0 : -1;
+  }
+
+  if (priceAmountEl) {
+    priceAmountEl.textContent = isMonthly ? 'R$ 4,99' : 'R$ 67,00';
+  }
+  if (priceUnitEl) {
+    priceUnitEl.textContent = isMonthly ? t('per_month') : t('per_18_months_once');
+  }
+  if (priceSubinfoEl) {
+    if (isMonthly) {
+      priceSubinfoEl.className = 'mt-1 inline-flex items-center justify-center gap-1 text-[11px] font-medium text-[var(--md-sys-color-on-surface-variant)] bg-slate-100 border border-slate-200/80 px-2.5 py-0.5 rounded-full';
+      priceSubinfoEl.innerHTML = `
+        <span class="material-symbols-rounded text-[14px] leading-none" aria-hidden="true">autorenew</span>
+        <span>${escapeHtml(t('pro_monthly_sub_info'))}</span>
+      `;
+    } else {
+      priceSubinfoEl.className = 'mt-1 inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-full';
+      priceSubinfoEl.innerHTML = `
+        <span class="material-symbols-rounded text-[14px] leading-none" aria-hidden="true">qr_code_2</span>
+        <span>${escapeHtml(t('pro_18m_sub_info'))}</span>
+      `;
+    }
+  }
+}
+
+async function mountStripeEmbeddedForm(plan = selectedProPlan) {
   const container = document.getElementById('checkout-form');
   const loadingEl = document.getElementById('checkout-form-loading');
   if (!container) return;
 
+  const targetPlan = plan === 'pro_monthly' ? 'pro_monthly' : 'pro_18m';
+  const mountId = ++stripeMountSeq;
+  destroyActiveStripeForm();
+
   const publishableKey = window.STRIPE_PUBLISHABLE_KEY || 'pk_test_placeholder';
 
   await ensureStripeLoaded();
+  if (mountId !== stripeMountSeq) return;
 
   if (!window.Stripe) {
     if (loadingEl) {
@@ -833,6 +984,8 @@ async function mountStripeEmbeddedForm() {
     };
 
     const token = await getCurrentUserToken().catch(() => null);
+    if (mountId !== stripeMountSeq) return;
+
     const headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -840,23 +993,39 @@ async function mountStripeEmbeddedForm() {
       ? `${BACKEND_URL}/api/create-checkout-session`
       : '/api/create-checkout-session';
 
-    const clientSecret = fetch(apiEndpoint, { method: 'POST', headers })
+    const returnUrl = typeof window !== 'undefined' && window.location ? window.location.href : undefined;
+
+    const clientSecret = fetch(apiEndpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ plan: targetPlan, returnUrl })
+    })
       .then((response) => response.json())
       .then((json) => {
         if (json.error) {
           throw new Error(json.message || json.error);
         }
+        if (mountId === stripeMountSeq && json.sessionId) {
+          activeCheckoutSessionId = json.sessionId;
+        }
         return json.client_secret;
       });
 
     const checkout = await stripe.initCheckoutFormSdk({ clientSecret, appearance });
+    if (mountId !== stripeMountSeq) {
+      try { checkout.getForm?.()?.destroy?.(); } catch (e) {}
+      return;
+    }
 
     if (loadingEl) loadingEl.classList.add('hidden');
 
     const form = checkout.createForm({ layout: 'expanded' });
+    activeStripeCheckoutForm = form;
+    mountedProPlan = targetPlan;
     form.mount('#checkout-form');
 
     const loadActionsResult = await checkout.loadActions();
+    if (mountId !== stripeMountSeq) return;
     if (loadActionsResult.type === 'success') {
       form.on('confirm', async (event) => {
         try {
@@ -868,11 +1037,16 @@ async function mountStripeEmbeddedForm() {
             console.error('Payment confirmation error:', actionResult.error);
             return;
           }
+          startProPaymentPolling(activeCheckoutSessionId);
           setTimeout(async () => {
-            const status = await refreshUserProStatus();
+            if (activeCheckoutSessionId) {
+              await verifyPaymentStatus(activeCheckoutSessionId).catch(() => null);
+            }
+            const status = await refreshUserProStatus(currentUser, true);
             renderProModalContent();
             renderModalContent();
             if (status?.isPro) {
+              stopProPaymentPolling();
               triggerProUnlockCelebration();
             }
           }, 2000);
@@ -882,6 +1056,7 @@ async function mountStripeEmbeddedForm() {
       });
     }
   } catch (err) {
+    if (mountId !== stripeMountSeq) return;
     console.error('[Stripe Form Error]:', err);
     if (loadingEl) {
       loadingEl.classList.remove('hidden');
@@ -909,9 +1084,11 @@ async function mountStripeEmbeddedForm() {
  */
 export function renderProModalContent() {
   const container = document.getElementById('pro-checkout-container');
+  const selectorWrapper = document.getElementById('pro-plan-selector-wrapper');
   if (!container) return;
 
   container.classList.remove('hidden');
+  updateProPlanDisplay();
 
   const status = getUserProStatus(currentUser);
   const pro = isUserPro(currentUser, status);
@@ -928,6 +1105,8 @@ export function renderProModalContent() {
 
   if (pro) {
     stopProPaymentPolling();
+    destroyActiveStripeForm();
+    if (selectorWrapper) selectorWrapper.classList.add('hidden');
     const isCamblu = !lifetime && status?.subscription?.provider === 'camblu_clube';
     const statusLabel = lifetime
       ? t('pro_lifetime_badge')
@@ -945,7 +1124,10 @@ export function renderProModalContent() {
     return;
   }
 
+  if (selectorWrapper) selectorWrapper.classList.remove('hidden');
+
   if (!currentUser) {
+    destroyActiveStripeForm();
     const isSubpage = typeof window !== 'undefined' && window.location.pathname.includes('/pages/');
     const googleLogoSrc = isSubpage ? '../assets/img/google_g_logo.svg' : 'assets/img/google_g_logo.svg';
 
@@ -973,6 +1155,11 @@ export function renderProModalContent() {
     return;
   }
 
+  // Avoid tearing down and recreating the Stripe iframe if the same plan is already mounted
+  if (mountedProPlan === selectedProPlan && activeStripeCheckoutForm && document.getElementById('checkout-form')?.children?.length > 0) {
+    return;
+  }
+
   // Logged in but not Pro -> Render Embedded Stripe Checkout Form
   container.innerHTML = `
     <div id="stripe-checkout-wrapper" class="space-y-3">
@@ -983,7 +1170,7 @@ export function renderProModalContent() {
       <div id="checkout-form"></div>
     </div>
   `;
-  mountStripeEmbeddedForm();
+  mountStripeEmbeddedForm(selectedProPlan);
 }
 
 export function renderExtraDeckModalContent() {

@@ -2,13 +2,39 @@
 /**
  * stripe.js - Stripe Payment Gateway Integration for Cloudflare Worker
  * Provides:
- * 1. Pro Subscriptions (R$ 4,99/mês)
+ * 1. Pro Subscriptions (R$ 4,99/mês) & 18-Month Non-Recurring Package (R$ 67,00, Pix & Card)
  * 2. One-time Deck Generations (R$ 0,99 for Pro, R$ 1,49 for Non-Pro)
  * 3. Subscription status verification, retrieval, cancellation & reactivation
  */
 
 import Stripe from 'stripe';
 import { getServiceAccount, updateUserDocument } from './firestore.js';
+
+export const PRO_PLAN_MONTHLY = 'pro_monthly';
+export const PRO_PLAN_18_MONTHS = 'pro_18m';
+export const PRO_18M_UNIT_AMOUNT_CENTS = 6700;
+export const PRO_18M_DURATION_MONTHS = 18;
+
+/**
+ * Adds calendar months in UTC without day-of-month rollover overflow.
+ */
+export function addMonthsIso(baseDateInput = new Date(), months = PRO_18M_DURATION_MONTHS) {
+  const base = baseDateInput instanceof Date ? new Date(baseDateInput.getTime()) : new Date(baseDateInput);
+  const start = Number.isFinite(base.getTime()) ? base : new Date();
+  const targetDay = start.getUTCDate();
+  const result = new Date(Date.UTC(
+    start.getUTCFullYear(),
+    start.getUTCMonth() + months,
+    1,
+    start.getUTCHours(),
+    start.getUTCMinutes(),
+    start.getUTCSeconds(),
+    start.getUTCMilliseconds()
+  ));
+  const maxDayInTargetMonth = new Date(Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0)).getUTCDate();
+  result.setUTCDate(Math.min(targetDay, maxDayInTargetMonth));
+  return result.toISOString();
+}
 
 const ALLOWED_RETURN_ORIGINS = new Set([
   'https://flashcards.camblu.org',
@@ -48,12 +74,42 @@ export function getStripeClient(env) {
   });
 }
 
+function resolve18MonthsLineItem(env) {
+  const configured = typeof env?.STRIPE_18M_PRICE_ID === 'string' ? env.STRIPE_18M_PRICE_ID.trim() : '';
+  if (configured.startsWith('price_') || configured.startsWith('plan_')) {
+    return { price: configured, quantity: 1 };
+  }
+  if (configured.startsWith('prod_')) {
+    return {
+      price_data: {
+        currency: 'brl',
+        unit_amount: PRO_18M_UNIT_AMOUNT_CENTS,
+        product: configured
+      },
+      quantity: 1
+    };
+  }
+  return {
+    price_data: {
+      currency: 'brl',
+      unit_amount: PRO_18M_UNIT_AMOUNT_CENTS,
+      product_data: {
+        name: 'Flashcards Pro — Pacote 18 Meses',
+        description: 'Acesso completo ao Flashcards Pro por 18 meses (compra única, sem renovação automática)'
+      }
+    },
+    quantity: 1
+  };
+}
+
 /**
- * Create Stripe Embedded Checkout Session for Pro Subscription (R$ 4,99/mês)
+ * Create Stripe Embedded Checkout Session for Pro Monthly (R$ 4,99/mês) or 18-Month Package (R$ 67,00 one-time, supports Pix)
  */
-export async function createSubscription({ env, user, returnUrl, customerId = null }) {
+export async function createSubscription({ env, user, returnUrl, customerId = null, plan = PRO_PLAN_MONTHLY }) {
   const stripe = getStripeClient(env);
-  const mode = "subscription";
+  const selectedPlan = plan === PRO_PLAN_18_MONTHS ? PRO_PLAN_18_MONTHS : PRO_PLAN_MONTHLY;
+  const isOneTime18m = selectedPlan === PRO_PLAN_18_MONTHS;
+  const mode = isOneTime18m ? "payment" : "subscription";
   const safeReturnUrl = sanitizeReturnUrl(returnUrl, true);
 
   const sessionParams = {
@@ -62,18 +118,28 @@ export async function createSubscription({ env, user, returnUrl, customerId = nu
     billing_address_collection: "auto",
     phone_number_collection: { enabled: false },
     automatic_tax: { enabled: false },
-    submit_type: "auto",
-    saved_payment_method_options: { payment_method_save: "enabled" },
+    submit_type: isOneTime18m ? "pay" : "auto",
     integration_identifier: "custom_embedded_web_0001",
     return_url: safeReturnUrl,
     line_items: [
-      {
-        price: env.STRIPE_PRICE_ID || "price_1UWEb0Rynl9tIFFYF2cvZ3RB",
-        quantity: 1
-      }
-    ],
-    payment_method_collection: "always"
+      isOneTime18m
+        ? resolve18MonthsLineItem(env)
+        : {
+            price: env.STRIPE_PRICE_ID || "price_1UWEb0Rynl9tIFFYF2cvZ3RB",
+            quantity: 1
+          }
+    ]
   };
+
+  if (isOneTime18m) {
+    // Allow explicit Pix + Card override via env when needed; otherwise Stripe Dynamic Payment Methods automatically surfaces Pix + Card + Wallets in BRL
+    if (env?.STRIPE_ENABLE_EXPLICIT_PIX === 'true') {
+      sessionParams.payment_method_types = ['card', 'pix'];
+    }
+  } else {
+    sessionParams.saved_payment_method_options = { payment_method_save: "enabled" };
+    sessionParams.payment_method_collection = "always";
+  }
 
   if (user) {
     if (customerId && typeof customerId === 'string') {
@@ -82,9 +148,31 @@ export async function createSubscription({ env, user, returnUrl, customerId = nu
       sessionParams.customer_email = user.email;
     }
     sessionParams.client_reference_id = user.uid;
-    sessionParams.metadata = { uid: user.uid };
-    sessionParams.subscription_data = {
-      metadata: { uid: user.uid }
+    sessionParams.metadata = {
+      uid: user.uid,
+      type: selectedPlan,
+      plan: selectedPlan,
+      ...(isOneTime18m ? { durationMonths: String(PRO_18M_DURATION_MONTHS) } : {})
+    };
+    if (isOneTime18m) {
+      sessionParams.payment_intent_data = {
+        metadata: {
+          uid: user.uid,
+          type: PRO_PLAN_18_MONTHS,
+          plan: PRO_PLAN_18_MONTHS,
+          durationMonths: String(PRO_18M_DURATION_MONTHS)
+        }
+      };
+    } else {
+      sessionParams.subscription_data = {
+        metadata: { uid: user.uid, plan: PRO_PLAN_MONTHLY }
+      };
+    }
+  } else {
+    sessionParams.metadata = {
+      type: selectedPlan,
+      plan: selectedPlan,
+      ...(isOneTime18m ? { durationMonths: String(PRO_18M_DURATION_MONTHS) } : {})
     };
   }
 
@@ -96,6 +184,7 @@ export async function createSubscription({ env, user, returnUrl, customerId = nu
       // Store checkout session reference without clobbering any active subscription status
       await updateUserDocument(serviceAccount, user.uid, {
         pendingCheckoutSessionId: session.id,
+        pendingCheckoutPlan: selectedPlan,
         pendingCheckoutUpdatedAt: new Date().toISOString()
       });
     } catch (dbErr) {
@@ -103,7 +192,7 @@ export async function createSubscription({ env, user, returnUrl, customerId = nu
     }
   }
 
-  return { client_secret: session.client_secret, sessionId: session.id };
+  return { client_secret: session.client_secret, sessionId: session.id, plan: selectedPlan };
 }
 
 /**

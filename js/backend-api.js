@@ -40,11 +40,14 @@ export async function getUserStatus() {
 }
 
 /**
- * Create Stripe Checkout Session for Embedded Form (R$ 4,99/mês)
+ * Create Stripe Checkout Session for Embedded Form (Monthly R$ 4,99/mês or 18-Month Package R$ 67,00)
  */
-export async function createCheckoutSession() {
+export async function createCheckoutSession(plan = 'pro_monthly', returnUrl = null) {
+  const payload = { plan };
+  if (returnUrl) payload.returnUrl = returnUrl;
   const res = await fetchWithAuth('/api/create-checkout-session', {
-    method: 'POST'
+    method: 'POST',
+    body: JSON.stringify(payload)
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));

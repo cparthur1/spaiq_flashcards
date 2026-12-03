@@ -158,6 +158,14 @@ function scheduleBackgroundTask(ctx, promise) {
   return promise;
 }
 
+function isOneTimeSubscriptionValid(sub, nowMs) {
+  if (!sub || sub.status !== 'active') return false;
+  const rawExpiry = sub.validUntil || sub.expiresAt || (sub.currentPeriodEnd ? `${sub.currentPeriodEnd}T23:59:59.999Z` : null);
+  if (!rawExpiry) return false;
+  const expiryMs = Date.parse(rawExpiry);
+  return Number.isFinite(expiryMs) && expiryMs > nowMs;
+}
+
 /**
  * Unified Pro entitlement resolver across Lifetime whitelist, Stripe, and Clube CAMBLU (tierCode >= 2).
  */
@@ -224,16 +232,26 @@ export async function resolveUserEntitlement({
 
   // 2. Stripe / Legacy subscription check
   const existingSub = userDoc?.subscription || null;
+  const isOneTimePlan = Boolean(
+    existingSub?.plan === 'pro_18m' ||
+    existingSub?.billingType === 'one_time'
+  );
+  const hasActiveOneTimePlan = isOneTimePlan && isOneTimeSubscriptionValid(existingSub, nowMs);
+  const hasExpiredOneTimePlan = isOneTimePlan && existingSub?.status === 'active' && !hasActiveOneTimePlan;
+
   const hasStripeDoc = Boolean(
     existingSub?.status === 'active' &&
-    (existingSub?.provider === 'stripe' || (!existingSub?.provider && !existingSub?.tierCode))
+    (existingSub?.provider === 'stripe' || (!existingSub?.provider && !existingSub?.tierCode)) &&
+    (!isOneTimePlan || hasActiveOneTimePlan)
   );
   const hasLegacyClaim = Boolean(
     user?.pro === true &&
+    !isOneTimePlan &&
     existingSub?.provider !== 'camblu_clube' &&
     existingSub?.provider !== 'whitelist' &&
     existingSub?.status !== 'canceled' &&
-    existingSub?.status !== 'inactive'
+    existingSub?.status !== 'inactive' &&
+    existingSub?.status !== 'expired'
   );
 
   let stripeActive = hasStripeDoc || hasLegacyClaim;
@@ -321,6 +339,13 @@ export async function resolveUserEntitlement({
       plan: 'pro_monthly',
       provider: 'stripe'
     };
+  } else if (hasExpiredOneTimePlan) {
+    effectiveSubscription = {
+      ...existingSub,
+      status: 'expired',
+      expiredAt: nowIso,
+      updatedAt: nowIso
+    };
   } else if (existingSub?.provider === 'camblu_clube') {
     effectiveSubscription = {
       ...existingSub,
@@ -348,6 +373,9 @@ export async function resolveUserEntitlement({
   if (stripeActive && stripeSub && (!hasStripeDoc || stripeSub.subscriptionId !== existingSub?.subscriptionId)) {
     docPatch.subscription = stripeSub;
     nextUserDoc.subscription = stripeSub;
+  } else if (!verifiedStripeActive && !cambluEligible && hasExpiredOneTimePlan) {
+    docPatch.subscription = effectiveSubscription;
+    nextUserDoc.subscription = effectiveSubscription;
   }
 
   if (cambluFetchedLive) {

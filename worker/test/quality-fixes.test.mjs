@@ -6,7 +6,9 @@ import worker, { validateWebhookUrl } from '../src/index.js';
 import { expandDottedFields, toFirestoreFields, fromFirestoreFields, updateUserDocument, deleteUserDocument, sha256Hex } from '../src/firestore.js';
 import { verifyFirebaseIdToken } from '../src/google-auth.js';
 import { callGeminiWithCoverageAudit } from '../src/gemini.js';
-import { createSubscription } from '../src/stripe.js';
+import { createSubscription, addMonthsIso } from '../src/stripe.js';
+import { resolveUserEntitlement } from '../src/camblu-clube.js';
+import Stripe from 'stripe';
 
 const PROJECT_ID = 'flashcards-ead57';
 
@@ -651,6 +653,223 @@ test('worker /api/ai/generate enforces Cloudflare Turnstile and per-IP rate limi
     }), envWithTurnstile, { waitUntil: () => {} });
     assert.equal(validRes.status, 200);
     assert.equal(geminiCalls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('createSubscription supports pro_18m one-time R$ 67 BRL checkout with addMonthsIso safe rollover', async () => {
+  assert.equal(addMonthsIso('2024-08-31T12:00:00.000Z', 18), '2026-02-28T12:00:00.000Z');
+  assert.equal(addMonthsIso('2026-01-15T10:00:00.000Z', 18), '2027-07-15T10:00:00.000Z');
+
+  const keys = await createTestKeyMaterial('kid-stripe-18m');
+  const originalFetch = globalThis.fetch;
+  let capturedStripeBody = '';
+  const patches = [];
+
+  globalThis.fetch = async (url, init = {}) => {
+    const urlStr = String(url);
+    if (urlStr === 'https://oauth2.googleapis.com/token') {
+      return new Response(JSON.stringify({ access_token: 'admin-tok', expires_in: 3600 }), { status: 200 });
+    }
+    if (urlStr.includes('api.stripe.com/v1/checkout/sessions')) {
+      capturedStripeBody = String(init.body || '');
+      return new Response(JSON.stringify({ id: 'cs_18m_123', client_secret: 'cs_18m_secret' }), { status: 200 });
+    }
+    if (urlStr.includes('/documents/users/uid-18m') && init.method === 'PATCH') {
+      patches.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({}), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch: ${urlStr}`);
+  };
+
+  try {
+    const result = await createSubscription({
+      env: {
+        STRIPE_SECRET_KEY: 'sk_test_fake',
+        FIREBASE_SERVICE_ACCOUNT_OBJ: keys.serviceAccount
+      },
+      user: { uid: 'uid-18m', email: 'pix@example.com' },
+      returnUrl: 'https://flashcards.camblu.org/?session_id={CHECKOUT_SESSION_ID}',
+      plan: 'pro_18m'
+    });
+    assert.equal(result.sessionId, 'cs_18m_123');
+    assert.equal(result.plan, 'pro_18m');
+
+    const params = new URLSearchParams(capturedStripeBody);
+    assert.equal(params.get('mode'), 'payment');
+    assert.equal(params.get('ui_mode'), 'form');
+    assert.equal(params.get('line_items[0][price_data][currency]'), 'brl');
+    assert.equal(params.get('line_items[0][price_data][unit_amount]'), '6700');
+    assert.equal(params.get('metadata[plan]'), 'pro_18m');
+    assert.equal(params.get('payment_intent_data[metadata][plan]'), 'pro_18m');
+    assert.equal(params.get('payment_method_collection'), null);
+    assert.equal(params.get('subscription_data[metadata][uid]'), null);
+
+    assert.equal(patches.length, 1);
+    assert.equal(patches[0].fields.pendingCheckoutPlan.stringValue, 'pro_18m');
+    assert.equal(patches[0].fields.subscription, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('pro_18m activates via async Pix webhook idempotently, reports non-recurring details, blocks cancel, and expires cleanly', async () => {
+  const keys = await createTestKeyMaterial('kid-18m-flow');
+  const originalFetch = globalThis.fetch;
+  let processedExists = false;
+  let storedSub = null;
+  const claimUpdates = [];
+
+  globalThis.fetch = async (url, init = {}) => {
+    const urlStr = String(url);
+    if (urlStr === 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com') {
+      return new Response(JSON.stringify({ keys: [keys.publicJwk] }), { status: 200 });
+    }
+    if (urlStr === 'https://oauth2.googleapis.com/token') {
+      return new Response(JSON.stringify({ access_token: 'admin-tok', expires_in: 3600 }), { status: 200 });
+    }
+    if (urlStr.includes('/documents/processed_stripe_sessions/cs_pix_18m') && init.method === 'PATCH') {
+      if (processedExists) {
+        return new Response(JSON.stringify({ error: { status: 'ALREADY_EXISTS' } }), { status: 409 });
+      }
+      processedExists = true;
+      return new Response(JSON.stringify({}), { status: 200 });
+    }
+    if (urlStr.includes('/documents/users/uid-pix-18m') && (!init.method || init.method === 'GET')) {
+      return new Response(JSON.stringify({
+        fields: {
+          email: { stringValue: 'pix@example.com' },
+          ...(storedSub ? { subscription: toFirestoreFields({ subscription: storedSub }).subscription } : {})
+        }
+      }), { status: 200 });
+    }
+    if (urlStr.includes('/documents/users/uid-pix-18m') && init.method === 'PATCH') {
+      const parsed = JSON.parse(init.body);
+      if (parsed.fields?.subscription) {
+        storedSub = fromFirestoreFields(parsed.fields).subscription;
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }
+    if (urlStr.includes('identitytoolkit.googleapis.com/v1/projects/') && urlStr.includes('accounts:update')) {
+      claimUpdates.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({}), { status: 200 });
+    }
+    if (urlStr.includes('/documents/app_config/lifetime_pro')) {
+      return new Response(JSON.stringify({ fields: { emails: { arrayValue: { values: [] } } } }), { status: 200 });
+    }
+    if (urlStr.includes('camblu.cloudfunctions.net')) {
+      return new Response(JSON.stringify({ active: false, tier: 'none', tierCode: 0 }), { status: 200 });
+    }
+    if (urlStr.includes('api.stripe.com/v1/checkout/sessions/cs_pix_18m')) {
+      return new Response(JSON.stringify({
+        id: 'cs_pix_18m',
+        mode: 'payment',
+        status: 'complete',
+        payment_status: 'paid',
+        client_reference_id: 'uid-pix-18m',
+        customer: 'cus_pix_1',
+        payment_intent: 'pi_pix_1',
+        metadata: { uid: 'uid-pix-18m', type: 'pro_18m', plan: 'pro_18m' }
+      }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch: ${urlStr} (${init.method || 'GET'})`);
+  };
+
+  try {
+    const env = {
+      FIREBASE_PROJECT_ID: PROJECT_ID,
+      FIREBASE_SERVICE_ACCOUNT_OBJ: keys.serviceAccount,
+      STRIPE_SECRET_KEY: 'sk_test_fake',
+      STRIPE_WEBHOOK_SECRET: 'whsec_test_18m'
+    };
+
+    const payload = JSON.stringify({
+      id: 'evt_pix_18m',
+      type: 'checkout.session.async_payment_succeeded',
+      data: {
+        object: {
+          id: 'cs_pix_18m',
+          mode: 'payment',
+          status: 'complete',
+          payment_status: 'paid',
+          client_reference_id: 'uid-pix-18m',
+          customer: 'cus_pix_1',
+          payment_intent: 'pi_pix_1',
+          metadata: { uid: 'uid-pix-18m', type: 'pro_18m', plan: 'pro_18m' }
+        }
+      }
+    });
+    const stripe = new Stripe('sk_test_fake', { apiVersion: '2026-03-25.dahlia' });
+    const sig = await stripe.webhooks.generateTestHeaderStringAsync({
+      payload,
+      secret: env.STRIPE_WEBHOOK_SECRET
+    });
+
+    const webhookRes = await worker.fetch(new Request('https://flashcards.camblu.org/api/webhook/stripe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'stripe-signature': sig },
+      body: payload
+    }), env, { waitUntil: () => {} });
+    assert.equal(webhookRes.status, 200);
+    assert.equal(storedSub?.plan, 'pro_18m');
+    assert.equal(storedSub?.billingType, 'one_time');
+    assert.equal(storedSub?.status, 'active');
+    assert.ok(storedSub?.validUntil);
+    const firstValidUntil = storedSub.validUntil;
+
+    const idToken = await keys.signJwt(makeClaims({ sub: 'uid-pix-18m', email: 'pix@example.com', pro: true }));
+
+    // Re-verifying the same session must be idempotent and NOT add another 18 months
+    const verifyRes = await worker.fetch(new Request('https://flashcards.camblu.org/api/payment/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+      body: JSON.stringify({ session_id: 'cs_pix_18m' })
+    }), env, { waitUntil: () => {} });
+    const verifyJson = await verifyRes.json();
+    assert.equal(verifyJson.isPro, true);
+    assert.equal(verifyJson.plan, 'pro_18m');
+    assert.equal(verifyJson.billingType, 'one_time');
+    assert.equal(storedSub.validUntil, firstValidUntil);
+
+    // Subscription details returns non-recurring info without hitting Stripe subscriptions API
+    const detailsRes = await worker.fetch(new Request('https://flashcards.camblu.org/api/subscription/details', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` }
+    }), env, { waitUntil: () => {} });
+    const detailsJson = await detailsRes.json();
+    assert.equal(detailsRes.status, 200);
+    assert.equal(detailsJson.isPro, true);
+    assert.equal(detailsJson.isRecurring, false);
+    assert.equal(detailsJson.billingType, 'one_time');
+    assert.equal(detailsJson.plan, 'pro_18m');
+
+    // Cancel returns 400 non_recurring_plan
+    const cancelRes = await worker.fetch(new Request('https://flashcards.camblu.org/api/subscription/cancel', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${idToken}` }
+    }), env, { waitUntil: () => {} });
+    assert.equal(cancelRes.status, 400);
+    assert.equal((await cancelRes.json()).error, 'non_recurring_plan');
+
+    // Entitlement check after 18 months expire revokes Pro even if JWT claim is stale true
+    const afterExpiryMs = Date.parse(firstValidUntil) + 60_000;
+    const expiredEntitlement = await resolveUserEntitlement({
+      env,
+      serviceAccount: keys.serviceAccount,
+      user: { uid: 'uid-pix-18m', email: 'pix@example.com', emailVerified: true, signInProvider: 'google.com', pro: true },
+      userDoc: { email: 'pix@example.com', subscription: storedSub },
+      refreshLive: true,
+      syncClaim: true,
+      lifetimeEmails: [],
+      setProClaimFn: async (_sa, _uid, isPro) => { claimUpdates.push({ isPro }); },
+      updateUserDocFn: async (_sa, _uid, patch) => { if (patch.subscription) storedSub = patch.subscription; },
+      fetchImpl: async () => new Response(JSON.stringify({ active: false, tier: 'none', tierCode: 0 }), { status: 200 }),
+      nowMs: afterExpiryMs
+    });
+    assert.equal(expiredEntitlement.isPro, false);
+    assert.equal(storedSub.status, 'expired');
+    assert.equal(claimUpdates.at(-1)?.isPro, false);
   } finally {
     globalThis.fetch = originalFetch;
   }

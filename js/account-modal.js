@@ -271,17 +271,30 @@ async function renderAccountModalContent() {
       </div>
     `;
   } else if (pro) {
-    // 2.2 PRO MENSAL (Ativo via Stripe)
-    const isCanceling = Boolean(
+    // 2.2 PRO VIA STRIPE (Mensal recorrente ou Pacote 18 meses único)
+    const isOneTime18m = Boolean(
+      userStatus?.subscription?.plan === 'pro_18m' ||
+      userStatus?.subscription?.billingType === 'one_time' ||
+      subDetailsCache?.plan === 'pro_18m' ||
+      subDetailsCache?.billingType === 'one_time'
+    );
+    const isCanceling = !isOneTime18m && Boolean(
       subDetailsCache?.cancelAtPeriodEnd || 
       subDetailsCache?.cancel_at_period_end
     );
 
     const locale = getCurrentLanguage() === 'en-US' ? 'en-US' : 'pt-BR';
-    const rawActiveDate = subDetailsCache?.activeUntil || subDetailsCache?.nextDueDate;
-    const activeUntilDateFormatted = rawActiveDate 
-      ? new Date(rawActiveDate + (rawActiveDate.includes('T') ? '' : 'T12:00:00Z')).toLocaleDateString(locale) 
-      : t('monthly_label');
+    const rawActiveDate =
+      subDetailsCache?.activeUntil ||
+      subDetailsCache?.nextDueDate ||
+      userStatus?.subscription?.currentPeriodEnd ||
+      userStatus?.subscription?.validUntil;
+    const normalizedDateStr = typeof rawActiveDate === 'string' && rawActiveDate.includes('T')
+      ? rawActiveDate.slice(0, 10)
+      : rawActiveDate;
+    const activeUntilDateFormatted = normalizedDateStr 
+      ? new Date(`${normalizedDateStr}T12:00:00Z`).toLocaleDateString(locale) 
+      : (isOneTime18m ? '18 meses' : t('monthly_label'));
 
     const monthlyLimit = Math.max(1, Number(userStatus?.monthlyIncluded || userStatus?.subscription?.monthlyIncluded || 4));
     const monthlyUsed = Math.max(0, Number(userStatus?.monthlyGenerationsUsed || 0));
@@ -290,6 +303,8 @@ async function renderAccountModalContent() {
     const quotaPct = Math.min(100, Math.round((monthlyUsed / monthlyLimit) * 100));
 
     const invoiceUrl = escapeHtml(sanitizeImageUrl(subDetailsCache?.invoiceUrl || ''));
+    const planTitleLabel = isOneTime18m ? t('flashcards_pro_18m') : t('flashcards_pro_monthly');
+    const planPriceBadge = isOneTime18m ? t('pro_18m_badge_label') : t('price_per_month');
 
     html += `
       <div class="google-profile-group">
@@ -298,14 +313,14 @@ async function renderAccountModalContent() {
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2.5 text-[#1f1f1f] font-medium text-sm min-w-0">
               <span class="material-symbols-rounded text-xl text-[#0b57d0]">workspace_premium</span>
-              <span class="truncate">${t('flashcards_pro_monthly')}</span>
+              <span class="truncate">${planTitleLabel}</span>
             </div>
             <span class="text-xs font-semibold text-[#0b57d0] bg-[#e8f0fe] px-2.5 py-0.5 rounded-full border border-[#c2e7ff] flex-shrink-0">
-              ${t('price_per_month')}
+              ${planPriceBadge}
             </span>
           </div>
 
-          <!-- Monthly AI Quota Progress for Stripe Monthly Pro (L218) -->
+          <!-- Monthly AI Quota Progress for Stripe Pro -->
           <div class="p-3 bg-[#f8fafd] rounded-2xl border border-[#e1e5ea] space-y-1.5">
             <div class="flex items-center justify-between text-[11px] font-medium text-[#1f1f1f]">
               <span>${escapeHtml(t('camblu_clube_quota_summary', { used: monthlyUsed, limit: monthlyLimit, remaining: monthlyRemaining }))}</span>
@@ -322,9 +337,32 @@ async function renderAccountModalContent() {
           </div>
         </div>
 
-        <!-- Status da Renovação & Benefícios -->
+        <!-- Status da Renovação / Validade & Benefícios -->
         <div class="google-profile-row px-4 py-3 space-y-2 text-xs text-[#444746]">
-          ${isCanceling ? `
+          ${isOneTime18m ? `
+            <div class="flex items-center gap-2.5">
+              <span class="material-symbols-rounded text-base text-[#0b57d0]">event_available</span>
+              <span>${t('active_until_label')}: <strong class="text-[#1f1f1f]">${activeUntilDateFormatted}</strong></span>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <span class="material-symbols-rounded text-base text-emerald-600">verified</span>
+              <span>${t('pro_18m_no_renewal')}</span>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <span class="material-symbols-rounded text-base text-[#0b57d0]">bolt</span>
+              <span>${t('pro_unlimited_tutor_generations')}</span>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <span class="material-symbols-rounded text-base text-[#0b57d0]">checklist_rtl</span>
+              <span><a href="https://gorit.camblu.org" target="_blank" rel="noopener noreferrer" class="underline font-medium text-[#0b57d0] hover:text-[#3b82f7] inline-flex items-center gap-1">${t('pro_active_gorit_perk')} <span class="material-symbols-rounded text-xs">open_in_new</span></a></span>
+            </div>
+            ${userStatus?.cambluClube?.eligible ? `
+              <div class="flex items-center gap-2.5 text-[#0b57d0] font-medium">
+                <span class="material-symbols-rounded text-base text-[#3b82f7]">card_membership</span>
+                <span>${escapeHtml(t('camblu_clube_boost_note', { tier: cambluTierLabel, limit: Number(userStatus?.monthlyIncluded || 4) }))}</span>
+              </div>
+            ` : ''}
+          ` : isCanceling ? `
             <div class="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 font-medium flex items-center gap-2">
               <span class="material-symbols-rounded text-base text-amber-700 flex-shrink-0">info</span>
               <span>${t('active_until_label')} <strong>${activeUntilDateFormatted}</strong></span>
@@ -351,8 +389,12 @@ async function renderAccountModalContent() {
           `}
         </div>
 
-        <!-- Fatura / Gerenciar Stripe -->
-        ${invoiceUrl ? `
+        <!-- Fatura / Status / Gerenciar Stripe -->
+        ${isOneTime18m ? `
+          <div id="account-loading-details" class="google-profile-row px-4 py-2.5 text-[11px] text-[#444746] font-medium text-center">
+            ${t('pro_18m_paid_status')}
+          </div>
+        ` : invoiceUrl ? `
           <a href="${invoiceUrl}" target="_blank" rel="noopener noreferrer"
             class="google-profile-row w-full px-4 py-3 text-left flex items-center justify-between gap-3 text-[13px] font-medium text-[#1f1f1f] cursor-pointer">
             <span class="flex items-center gap-3 min-w-0">
@@ -377,7 +419,7 @@ async function renderAccountModalContent() {
           <span class="material-symbols-rounded text-lg text-[#444746] flex-shrink-0">chevron_right</span>
         </button>
 
-        ${isCanceling ? `
+        ${isOneTime18m ? '' : isCanceling ? `
           <button type="button" id="account-resubscribe-btn"
             class="google-profile-row w-full px-4 py-3 text-left flex items-center justify-between gap-3 text-[13px] font-semibold text-[#0b57d0] cursor-pointer">
             <span class="flex items-center gap-3 min-w-0">

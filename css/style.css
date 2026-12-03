@@ -5597,6 +5597,123 @@ body.dark-theme .shared-loader-subtitle {
     }
 }
 
+/* ==========================================================================
+   PRO SUBSCRIPTION PLAN SLIDING SEGMENTED PILL (M3 EXPRESSIVE + 2.5D)
+   ========================================================================== */
+.pro-plan-tablist {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.25rem;
+    padding: 0.28rem;
+    border-radius: 9999px;
+    background: #eaf1fb;
+    border: 1px solid #c7dafc;
+    isolation: isolate;
+}
+
+.pro-plan-tab-indicator {
+    position: absolute;
+    top: 0.28rem;
+    bottom: 0.28rem;
+    left: 0.28rem;
+    width: calc(50% - 0.405rem);
+    border-radius: 9999px;
+    background: linear-gradient(180deg, #5697ff 0%, #3b82f7 55%, #266be4 100%);
+    border: 1.5px solid #1e5ed6;
+    box-shadow:
+        0 4px 12px rgba(59, 130, 247, 0.34),
+        inset 0 1px 0 rgba(255, 255, 255, 0.52),
+        inset 0 -1.5px 0 rgba(15, 42, 110, 0.22);
+    transition: transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    z-index: 0;
+    pointer-events: none;
+}
+
+.pro-plan-tablist.is-second .pro-plan-tab-indicator {
+    transform: translateX(calc(100% + 0.25rem));
+}
+
+.pro-plan-tab-btn {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    padding: 0.48rem 0.6rem;
+    border-radius: 9999px;
+    border: 1.5px solid transparent;
+    background: transparent;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #334155;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: color 200ms ease, transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.pro-plan-tab-btn[aria-selected="true"] {
+    color: #ffffff;
+}
+
+.pro-plan-tab-btn:active:not([aria-selected="true"]) {
+    transform: scale(0.97);
+}
+
+.pro-plan-tab-btn:focus-visible {
+    outline: 2px solid #3b82f7;
+    outline-offset: 2px;
+}
+
+.pro-plan-discount-pill {
+    font-size: 0.625rem;
+    font-weight: 800;
+    line-height: 1;
+    padding: 0.18rem 0.42rem;
+    border-radius: 9999px;
+    background: #dcfce7;
+    color: #166534;
+    border: 1px solid #86efac;
+    transition: background-color 200ms ease, color 200ms ease, border-color 200ms ease;
+}
+
+.pro-plan-tab-btn[aria-selected="true"] .pro-plan-discount-pill {
+    background: rgba(255, 255, 255, 0.94);
+    color: #15803d;
+    border-color: transparent;
+}
+
+html.dark .pro-plan-tablist,
+body.dark-theme .pro-plan-tablist {
+    background: #1e293b;
+    border-color: #334155;
+}
+
+html.dark .pro-plan-tab-btn,
+body.dark-theme .pro-plan-tab-btn {
+    color: #cbd5e1;
+}
+
+html.dark .pro-plan-tab-btn[aria-selected="true"],
+body.dark-theme .pro-plan-tab-btn[aria-selected="true"] {
+    color: #ffffff;
+}
+
+@media (forced-colors: active) {
+    .pro-plan-tab-btn[aria-selected="true"] {
+        border-color: Highlight;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pro-plan-tab-indicator,
+    .pro-plan-tab-btn {
+        transition: none;
+    }
+}
+
 
 
 

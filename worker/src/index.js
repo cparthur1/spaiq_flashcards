@@ -3,7 +3,7 @@
  * Flashcards WebApp - Cloudflare Worker Backend
  * Provides:
  * 1. Secure Gemini AI Proxy (without exposing server API keys to client)
- * 2. Stripe Payment Processing (R$ 4,99/mês Pro, R$ 1,49 geração extra/avulsa)
+ * 2. Stripe Payment Processing (R$ 4,99/mês Pro, R$ 67,00 pacote 18 meses, R$ 1,49 geração extra/avulsa)
  * 3. Webhook Handlers with Firebase Admin OAuth2 token minting
  * 4. User Quota & Pro Claim Management
  */
@@ -13,6 +13,10 @@ import { AI_MODELS_CONFIG, resolveModelConfig, callGemini, callGeminiDecision, c
 import { getUserDocument, getUserDocumentWithMeta, updateUserDocument, deleteUserDocument, getDocument, setDocument, createDocumentOnce, deleteDeckDocument, clearUserCloudData, deleteDocument, findUserByApiKey, sha256Hex } from './firestore.js';
 import { fetchCambluClubeStatus, resolveUserEntitlement } from './camblu-clube.js';
 import {
+  PRO_PLAN_MONTHLY,
+  PRO_PLAN_18_MONTHS,
+  PRO_18M_DURATION_MONTHS,
+  addMonthsIso,
   getStripeClient,
   createSubscription,
   createExtraGenerationPayment,
@@ -475,6 +479,72 @@ async function claimAndGrantExtraGeneration({ serviceAccount, uid, sessionId }) 
   return { grantedNow: false, extraGenerations: latest?.extraGenerations || 0, userDoc: latest };
 }
 
+function isPro18mSession(session) {
+  return Boolean(
+    session?.metadata?.plan === PRO_PLAN_18_MONTHS ||
+    session?.metadata?.type === PRO_PLAN_18_MONTHS
+  );
+}
+
+async function claimAndActivate18MonthPro({ serviceAccount, uid, session }) {
+  const nowDate = new Date();
+  const nowMs = nowDate.getTime();
+  const nowIso = nowDate.toISOString();
+
+  const claim = await createDocumentOnce(serviceAccount, 'processed_stripe_sessions', session.id, {
+    uid,
+    type: PRO_PLAN_18_MONTHS,
+    claimedAt: nowIso
+  });
+
+  if (!claim.created) {
+    const existingDoc = await getUserDocument(serviceAccount, uid).catch(() => null);
+    if (existingDoc?.subscription?.status === 'active') {
+      await setFirebaseUserProClaim(serviceAccount, uid, true).catch(() => {});
+    }
+    return {
+      activatedNow: false,
+      subscription: existingDoc?.subscription || null
+    };
+  }
+
+  const existingDoc = await getUserDocument(serviceAccount, uid).catch(() => null);
+  const existingSub = existingDoc?.subscription;
+  const existingValidMs = existingSub?.plan === PRO_PLAN_18_MONTHS && existingSub?.status === 'active' && existingSub?.validUntil
+    ? Date.parse(existingSub.validUntil)
+    : NaN;
+  const startBase = Number.isFinite(existingValidMs) && existingValidMs > nowMs
+    ? new Date(existingValidMs)
+    : nowDate;
+  const validUntil = addMonthsIso(startBase, PRO_18M_DURATION_MONTHS);
+
+  const subscription = {
+    status: 'active',
+    plan: PRO_PLAN_18_MONTHS,
+    billingType: 'one_time',
+    provider: 'stripe',
+    checkoutSessionId: session.id,
+    paymentIntentId: typeof session.payment_intent === 'string'
+      ? session.payment_intent
+      : (session.payment_intent?.id || ''),
+    customerId: typeof session.customer === 'string'
+      ? session.customer
+      : (session.customer?.id || existingSub?.customerId || ''),
+    purchasedAt: nowIso,
+    validUntil,
+    currentPeriodEnd: validUntil.slice(0, 10),
+    cancelAtPeriodEnd: false,
+    updatedAt: nowIso
+  };
+
+  await Promise.all([
+    setFirebaseUserProClaim(serviceAccount, uid, true),
+    updateUserDocument(serviceAccount, uid, { subscription })
+  ]);
+
+  return { activatedNow: true, subscription };
+}
+
 function sanitizeTools(rawTools) {
   if (!Array.isArray(rawTools)) return undefined;
   const safe = [];
@@ -720,7 +790,7 @@ export default {
         }
       }
 
-      // 2.2 Create Stripe Embedded Checkout Form Session
+      // 2.2 Create Stripe Embedded Checkout Form Session (Monthly R$ 4,99/mês or 18-Month Package R$ 67,00)
       if (path === '/api/create-checkout-session' && request.method === 'POST') {
         let user = null;
         let customerId = null;
@@ -733,10 +803,25 @@ export default {
           // Authentication is optional for initial checkout session creation, but links user if logged in
         }
 
-        const returnUrl = `${getSafeOrigin(request)}/?session_id={CHECKOUT_SESSION_ID}`;
+        const parsedBody = await parseJsonBody(request, corsHeaders, 64 * 1024, { allowEmpty: true });
+        if (!parsedBody.ok) return parsedBody.response;
+        const body = parsedBody.data || {};
+        const requestedPlan = body.plan === PRO_PLAN_18_MONTHS ? PRO_PLAN_18_MONTHS : PRO_PLAN_MONTHLY;
+
+        let returnUrl = `${getSafeOrigin(request)}/?session_id={CHECKOUT_SESSION_ID}`;
+        if (typeof body.returnUrl === 'string' && body.returnUrl.trim()) {
+          const sanitizedBase = sanitizeReturnUrl(body.returnUrl, request);
+          const sep = sanitizedBase.includes('?') ? '&' : '?';
+          returnUrl = `${sanitizedBase}${sep}session_id={CHECKOUT_SESSION_ID}`;
+        }
+
         try {
-          const session = await createSubscription({ env, user, returnUrl, customerId });
-          return jsonResponse({ client_secret: session.client_secret }, 200, corsHeaders);
+          const session = await createSubscription({ env, user, returnUrl, customerId, plan: requestedPlan });
+          return jsonResponse({
+            client_secret: session.client_secret,
+            sessionId: session.sessionId,
+            plan: session.plan
+          }, 200, corsHeaders);
         } catch (err) {
           console.error('[Stripe] Erro ao criar checkout session:', err.message);
           return jsonResponse({
@@ -1719,7 +1804,20 @@ export default {
                   return jsonResponse({ error: 'forbidden', message: 'O e-mail da sessão de pagamento não corresponde à conta autenticada.' }, 403, corsHeaders);
                 }
 
-                if (session.mode === 'payment' || session.metadata?.type === 'extra_deck') {
+                if (isPro18mSession(session)) {
+                  if (!user) {
+                    return jsonResponse({ error: 'unauthorized', message: 'Faça login para ativar seu pacote Pro de 18 meses.' }, 401, corsHeaders);
+                  }
+                  const activation = await claimAndActivate18MonthPro({ serviceAccount, uid: user.uid, session });
+                  return jsonResponse({
+                    isPro: true,
+                    status: 'active',
+                    plan: PRO_PLAN_18_MONTHS,
+                    billingType: 'one_time',
+                    validUntil: activation.subscription?.validUntil || null,
+                    activeUntil: activation.subscription?.currentPeriodEnd || null
+                  }, 200, corsHeaders);
+                } else if (session.mode === 'payment' || session.metadata?.type === 'extra_deck') {
                   if (user) {
                     const grant = await claimAndGrantExtraGeneration({
                       serviceAccount,
@@ -1906,6 +2004,28 @@ export default {
         const subId = resolvedDoc?.subscription?.subscriptionId;
         const provider = resolvedDoc?.subscription?.provider;
 
+        if (entitlement.proSource === 'stripe' && (resolvedDoc?.subscription?.plan === PRO_PLAN_18_MONTHS || resolvedDoc?.subscription?.billingType === 'one_time')) {
+          const validUntil = resolvedDoc?.subscription?.validUntil || null;
+          const activeUntil = validUntil ? validUntil.slice(0, 10) : (resolvedDoc?.subscription?.currentPeriodEnd || null);
+          return jsonResponse({
+            isPro: true,
+            isLifetime: false,
+            isRecurring: false,
+            billingType: 'one_time',
+            provider: 'stripe',
+            proSource: 'stripe',
+            status: 'ACTIVE',
+            plan: PRO_PLAN_18_MONTHS,
+            cancelAtPeriodEnd: false,
+            purchasedAt: resolvedDoc?.subscription?.purchasedAt || null,
+            validUntil,
+            activeUntil,
+            nextDueDate: null,
+            monthlyIncluded: entitlement.monthlyIncluded,
+            cambluClube: entitlement.cambluClube
+          }, 200, corsHeaders);
+        }
+
         if (entitlement.proSource === 'stripe' && subId && (provider === 'stripe' || subId.startsWith('sub_')) && env.STRIPE_SECRET_KEY) {
           try {
             const details = await getSubscriptionDetails({ env, subscriptionId: subId, userDoc: resolvedDoc });
@@ -1963,6 +2083,13 @@ export default {
           return jsonResponse({
             error: 'camblu_managed_subscription',
             message: 'Seu acesso PRO é concedido pelo Clube CAMBLU e deve ser gerenciado no Portal do CAMBLU.'
+          }, 400, corsHeaders);
+        }
+
+        if (userDoc?.subscription?.plan === PRO_PLAN_18_MONTHS || userDoc?.subscription?.billingType === 'one_time') {
+          return jsonResponse({
+            error: 'non_recurring_plan',
+            message: 'O pacote de 18 meses é uma compra única sem renovação automática.'
           }, 400, corsHeaders);
         }
 
@@ -2493,7 +2620,14 @@ async function handleStripeWebhook(request, env) {
     }
 
     if (uid) {
-      if (dataObject.mode === 'payment' || dataObject.metadata?.type === 'extra_deck') {
+      if (isPro18mSession(dataObject)) {
+        const activation = await claimAndActivate18MonthPro({
+          serviceAccount,
+          uid,
+          session: dataObject
+        });
+        console.log(`[Stripe Webhook] Pacote Pro 18 meses (${activation.activatedNow ? 'ativado' : 'já processado'}) para UID: ${uid} até ${activation.subscription?.validUntil || 'N/A'}`);
+      } else if (dataObject.mode === 'payment' || dataObject.metadata?.type === 'extra_deck') {
         const grant = await claimAndGrantExtraGeneration({
           serviceAccount,
           uid,
