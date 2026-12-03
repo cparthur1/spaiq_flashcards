@@ -27,7 +27,7 @@ rules_version = '2';
 //     paidSessionIds, apiKey, apiKeyCreatedAt, apiKeyLastUsedAt,
 //     dailyGoalWebhookUrl, dailyGoalWebhookLastTriggeredAt, dailyGoalWebhookLastTriggeredDate
 //   - Client-writable sync fields: deckSlots, notebookSlot, settings, dailyStreak,
-//     activeMode, lastSyncedAt, lastClientSyncId (+ legacy deleteField() cleanup of stats, slots, notebookData)
+//     activeMode, lastSyncedAt, lastClientSyncId, gorit (+ legacy deleteField() cleanup of stats, slots, notebookData)
 //
 // Collection: /user_stats/{userId}
 //   - Separated user statistics document (Pro Google owner only).
@@ -95,8 +95,28 @@ service cloud.firestore {
         'dailyStreak',
         'activeMode',
         'lastSyncedAt',
-        'lastClientSyncId'
+        'lastClientSyncId',
+        'gorit'
       ];
+    }
+
+    // Validator: Gorit cloud sync payload on /users/{userId}.gorit
+    function isValidGoritSync(gorit) {
+      return gorit is map
+        && gorit.keys().hasOnly(['subjects', 'updatedAt', 'clientVersion', 'semesterDates'])
+        && gorit.keys().hasAll(['subjects', 'updatedAt'])
+        && gorit.subjects is list
+        && gorit.subjects.size() <= 200
+        && gorit.updatedAt is string
+        && gorit.updatedAt.size() >= 1
+        && gorit.updatedAt.size() <= 64
+        && (!('clientVersion' in gorit) || (gorit.clientVersion is string && gorit.clientVersion.size() <= 32))
+        && (!('semesterDates' in gorit) || gorit.semesterDates == null || (
+          gorit.semesterDates is map
+          && gorit.semesterDates.keys().hasOnly(['startDate', 'endDate'])
+          && (!('startDate' in gorit.semesterDates) || (gorit.semesterDates.startDate is string && gorit.semesterDates.startDate.size() <= 32))
+          && (!('endDate' in gorit.semesterDates) || (gorit.semesterDates.endDate is string && gorit.semesterDates.endDate.size() <= 32))
+        ));
     }
 
     // Validator: Client sync fields on /users/{userId}
@@ -110,7 +130,8 @@ service cloud.firestore {
         && (!('dailyStreak' in data) || data.dailyStreak == null || data.dailyStreak is map)
         && (!('activeMode' in data) || data.activeMode == null || (data.activeMode is string && data.activeMode.size() <= 32))
         && (!('lastSyncedAt' in data) || data.lastSyncedAt is number)
-        && (!('lastClientSyncId' in data) || data.lastClientSyncId == null || (data.lastClientSyncId is string && data.lastClientSyncId.size() <= 128));
+        && (!('lastClientSyncId' in data) || data.lastClientSyncId == null || (data.lastClientSyncId is string && data.lastClientSyncId.size() <= 128))
+        && (!('gorit' in data) || data.gorit == null || isValidGoritSync(data.gorit));
     }
 
     // Validator: Deck documents in /decks/{deckId}
