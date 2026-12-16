@@ -624,10 +624,7 @@
 
                 <p id="modal-2-1-error" class="text-xs text-red-500 font-medium"></p>
                 <p id="modal-2-1-loading-msg" class="text-xs text-purple-600 font-medium hidden flex items-center gap-2">
-                    <svg class="animate-spin w-4 h-4 text-purple-600 flex-shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
-                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                    </svg>
+                    <m3-loading-indicator size="18px" aria-hidden="true" style="--m3-loading-indicator-color: #9333ea;"></m3-loading-indicator>
                     <span data-i18n="generating_with_gemini_msg">Processando arquivos e gerando flashcards com o Gemini...</span>
                 </p>
             </div>
@@ -637,7 +634,7 @@
                 <button id="submit-modal-2-1-btn" class="px-6 py-2.5 text-sm font-bold bg-purple-600 hover:bg-purple-700 text-white rounded-xl shadow-lg transition flex items-center gap-2">
                     <img src="../assets/img/ai.svg" class="w-5 h-5" alt="IA">
                     <span data-i18n="generate_with_ai">Gerar com IA</span>
-                    <div id="modal-2-1-spinner" class="spinner hidden"></div>
+                    <m3-loading-indicator id="modal-2-1-spinner" size="18px" class="hidden" aria-hidden="true" style="--m3-loading-indicator-color: currentColor;"></m3-loading-indicator>
                 </button>
             </div>
         </div>
@@ -755,10 +752,7 @@
 
                 <!-- Loading State -->
                 <p id="modal-2-2-loading-msg" class="text-xs text-purple-600 font-medium hidden flex items-center gap-2">
-                    <svg class="animate-spin w-4 h-4 text-purple-600 flex-shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
-                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                    </svg>
+                    <m3-loading-indicator size="18px" aria-hidden="true" style="--m3-loading-indicator-color: #9333ea;"></m3-loading-indicator>
                     <span data-i18n="gemini_enhancing_msg">O Gemini está aprimorando e preenchendo as alternativas...</span>
                 </p>
             </div>
@@ -769,7 +763,7 @@
                 <button id="submit-modal-2-2-btn" class="px-6 py-2.5 text-sm font-bold bg-purple-600 hover:bg-purple-700 text-white rounded-xl shadow-lg transition flex items-center gap-2 cursor-pointer">
                     <img src="../assets/img/ai.svg" class="w-5 h-5" alt="IA">
                     <span data-i18n="enhance_with_gemini">Aprimorar com IA</span>
-                    <div id="modal-2-2-spinner" class="spinner hidden"></div>
+                    <m3-loading-indicator id="modal-2-2-spinner" size="18px" class="hidden" aria-hidden="true" style="--m3-loading-indicator-color: currentColor;"></m3-loading-indicator>
                 </button>
             </div>
         </div>
@@ -1157,7 +1151,7 @@
                         <button id="chat-send-btn" class="btn-primary-25d w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 cursor-pointer" aria-label="Enviar">
                             <span class="material-symbols-rounded text-lg leading-none select-none">send</span>
                         </button>
-                        <md-circular-progress id="chat-spinner" four-color indeterminate class="hidden flex-shrink-0 mr-1" style="--md-circular-progress-size: 22px;"></md-circular-progress>
+                        <m3-loading-indicator id="chat-spinner" size="22px" class="hidden flex-shrink-0 mr-1" style="--m3-loading-indicator-color: #9333ea;"></m3-loading-indicator>
                     </div>
                 </div>
             </div>
@@ -1203,14 +1197,7 @@
                     <div class="absolute inset-0 bg-gradient-to-r from-transparent via-white/25 to-transparent -translate-x-full animate-shimmer pointer-events-none"></div>
                     <div class="flex items-center justify-between gap-3 relative z-10">
                         <div class="flex items-center gap-3 min-w-0">
-                            <div class="relative flex-shrink-0 flex items-center justify-center w-11 h-11">
-                                <md-circular-progress four-color indeterminate style="--md-circular-progress-size: 44px; position: absolute; inset: 0;"></md-circular-progress>
-                                <div class="w-6 h-6 rounded-full bg-purple-600 flex items-center justify-center shadow-sm">
-                                    <svg class="w-3.5 h-3.5 text-white" viewBox="0 -960 960 960" fill="currentColor">
-                                        <path d="m176-120-56-56 301-302-181-45 198-123-17-234 179 151 216-88-87 217 151 178-234-16-124 198-45-181-301 301Zm24-520-80-80 80-80 80 80-80 80Zm355 197 48-79 93 7-60-71 35-86-86 35-71-59 7 92-79 49 90 22 23 90Zm165 323-80-80 80-80 80 80-80 80ZM569-570Z"/>
-                                    </svg>
-                                </div>
-                            </div>
+                            <m3-loading-indicator contained size="44px" aria-hidden="true" style="--m3-loading-indicator-color: #9333ea; --m3-loading-indicator-container-color: #f3e8ff;"></m3-loading-indicator>
                             <div class="min-w-0">
                                 <div class="flex items-center gap-2 flex-wrap">
                                     <h4 id="generation-title-text" class="font-bold text-sm sm:text-base text-gray-900" data-i18n="gemini_generating_title">
@@ -1224,7 +1211,7 @@
                         </div>
                         <div class="flex flex-col items-end flex-shrink-0">
                             <span id="generation-counter-badge" class="text-xs font-semibold text-purple-700 bg-gradient-to-b from-purple-50 to-purple-100/80 px-3 py-1 rounded-full border border-purple-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)] flex items-center gap-1.5">
-                                <md-circular-progress four-color indeterminate style="--md-circular-progress-size: 14px;"></md-circular-progress>
+                                <m3-loading-indicator size="16px" aria-hidden="true" style="--m3-loading-indicator-color: #9333ea;"></m3-loading-indicator>
                                 <span id="generation-counter-num">0</span> <span data-i18n="cards_unit">cards</span>
                             </span>
                         </div>

@@ -13,6 +13,7 @@ import { syncSlotsToCloud } from './slot-manager.js';
 import { onAuthChange } from './firebase-client.js';
 import { t, getCurrentLanguage } from './i18n.js';
 import { appConfirm } from './dialogs.js';
+import './m3-loading-indicator.js';
 
 // DOM Elements
 const deckBadge = document.getElementById('deck-badge');
@@ -1113,7 +1114,7 @@ async function triggerAiCategorization(gameState, statsData) {
     if (aiStatsSection) {
         aiStatsSection.innerHTML = `
             <div class="bg-white p-8 rounded-2xl border border-purple-200 shadow-sm flex flex-col items-center justify-center text-center space-y-3 py-10">
-                <div class="w-10 h-10 border-4 border-purple-200 border-t-purple-600 rounded-full animate-spin"></div>
+                <m3-loading-indicator contained size="48px" aria-hidden="true" style="--m3-loading-indicator-color: #9333ea; --m3-loading-indicator-container-color: #f3e8ff;"></m3-loading-indicator>
                 <div class="space-y-1">
                     <h3 class="text-sm font-bold text-gray-900">${t('analyzing_decks_gemini_title')}</h3>
                     <p class="text-xs text-gray-500 max-w-md">

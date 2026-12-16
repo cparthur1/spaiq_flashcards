@@ -5707,7 +5707,7 @@ function renderPromptQueue() {
                         <span class="truncate flex-1 font-medium text-gray-800" title="${escapeHtml(item.text)}">${escapeHtml(item.text)}</span>
                         <div class="flex items-center justify-center w-5 h-5 flex-shrink-0" title="${isExecuting ? t('executing_status') : t('waiting_in_queue_status')}">
                             ${isExecuting 
-                                ? '<md-circular-progress four-color indeterminate style="--md-circular-progress-size: 16px; width: 16px; height: 16px;"></md-circular-progress>' 
+                                ? '<m3-loading-indicator size="18px" aria-hidden="true" style="--m3-loading-indicator-color: #9333ea;"></m3-loading-indicator>' 
                                 : '<span class="w-3 h-3 rounded-full bg-gray-400 inline-block flex-shrink-0"></span>'}
                         </div>
                     </div>

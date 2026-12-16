@@ -8420,7 +8420,7 @@ async function updateApiSettingsUI() {
         isApiSettingsLoading = true;
         container.innerHTML = `
             <div class="py-6 flex flex-col items-center justify-center gap-2 text-center">
-                <span class="material-symbols-rounded text-2xl text-[#3b82f7] animate-spin">progress_activity</span>
+                <m3-loading-indicator contained size="40px" aria-hidden="true" style="--m3-loading-indicator-color: #3b82f7; --m3-loading-indicator-container-color: #dbeafe;"></m3-loading-indicator>
                 <span class="text-xs text-[var(--md-sys-color-on-surface-variant)]">${escapeHtml(t('loading'))}</span>
             </div>
         `;
@@ -8462,7 +8462,7 @@ async function updateApiSettingsUI() {
             const btn = document.getElementById('setting-api-generate-btn');
             if (btn) {
                 btn.disabled = true;
-                btn.innerHTML = `<span class="material-symbols-rounded text-base animate-spin">progress_activity</span><span>${escapeHtml(t('loading'))}</span>`;
+                btn.innerHTML = `<m3-loading-indicator size="16px" aria-hidden="true" style="--m3-loading-indicator-color: currentColor;"></m3-loading-indicator><span>${escapeHtml(t('loading'))}</span>`;
             }
             try {
                 const res = await generateUserApiKey();
@@ -8617,7 +8617,7 @@ async function updateApiSettingsUI() {
 
         if (testBtn) {
             testBtn.disabled = true;
-            testBtn.innerHTML = `<span class="material-symbols-rounded text-sm animate-spin">progress_activity</span><span>${escapeHtml(t('settings_api_testing'))}</span>`;
+            testBtn.innerHTML = `<m3-loading-indicator size="16px" aria-hidden="true" style="--m3-loading-indicator-color: currentColor;"></m3-loading-indicator><span>${escapeHtml(t('settings_api_testing'))}</span>`;
         }
 
         try {
@@ -8646,7 +8646,7 @@ async function updateApiSettingsUI() {
         const regenBtn = document.getElementById('setting-api-regen-btn');
         if (regenBtn) {
             regenBtn.disabled = true;
-            regenBtn.innerHTML = `<span class="material-symbols-rounded text-sm animate-spin">progress_activity</span>`;
+            regenBtn.innerHTML = `<m3-loading-indicator size="16px" aria-hidden="true" style="--m3-loading-indicator-color: currentColor;"></m3-loading-indicator>`;
         }
         try {
             const res = await generateUserApiKey();
@@ -8665,7 +8665,7 @@ async function updateApiSettingsUI() {
         const revokeBtn = document.getElementById('setting-api-revoke-btn');
         if (revokeBtn) {
             revokeBtn.disabled = true;
-            revokeBtn.innerHTML = `<span class="material-symbols-rounded text-sm animate-spin">progress_activity</span>`;
+            revokeBtn.innerHTML = `<m3-loading-indicator size="16px" aria-hidden="true" style="--m3-loading-indicator-color: currentColor;"></m3-loading-indicator>`;
         }
         try {
             await revokeUserApiKey();
@@ -8706,7 +8706,7 @@ async function updateApiSettingsUI() {
         }
         if (testBtn) {
             testBtn.disabled = true;
-            testBtn.innerHTML = `<span class="material-symbols-rounded text-sm animate-spin">progress_activity</span><span>${escapeHtml(t('webhook_testing'))}</span>`;
+            testBtn.innerHTML = `<m3-loading-indicator size="16px" aria-hidden="true" style="--m3-loading-indicator-color: currentColor;"></m3-loading-indicator><span>${escapeHtml(t('webhook_testing'))}</span>`;
         }
         if (statusSpan) statusSpan.textContent = '';
         try {

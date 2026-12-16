@@ -4,6 +4,7 @@
  */
 
 import { styles as typescaleStyles } from '../assets/vendor/material-web.bundle.js';
+import './m3-loading-indicator.js';
 
 if (typescaleStyles?.styleSheet) {
   try {

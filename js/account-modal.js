@@ -568,7 +568,7 @@ async function renderAccountModalContent() {
       const btn = document.getElementById('account-cancel-sub-btn');
       if (btn) {
         btn.disabled = true;
-        btn.innerHTML = `<span class="material-symbols-rounded text-base animate-spin">refresh</span> ${t('canceling_ellipsis')}`;
+        btn.innerHTML = `<m3-loading-indicator size="16px" aria-hidden="true" style="--m3-loading-indicator-color: currentColor;"></m3-loading-indicator> ${t('canceling_ellipsis')}`;
       }
 
       const res = await cancelSubscriptionOnly();
@@ -590,7 +590,7 @@ async function renderAccountModalContent() {
     const btn = document.getElementById('account-resubscribe-btn');
     if (btn) {
       btn.disabled = true;
-      btn.innerHTML = `<span class="material-symbols-rounded text-base animate-spin">refresh</span> ${t('reactivating_ellipsis')}`;
+      btn.innerHTML = `<m3-loading-indicator size="16px" aria-hidden="true" style="--m3-loading-indicator-color: currentColor;"></m3-loading-indicator> ${t('reactivating_ellipsis')}`;
     }
 
     try {

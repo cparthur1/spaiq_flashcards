@@ -71,6 +71,8 @@ const RAW_ASSETS = [
   '/js/gtag-init.js',
   '/js/pwa-capture.js',
   '/js/typescale-init.js',
+  '/js/m3-shapes.js',
+  '/js/m3-loading-indicator.js',
   '/js/tutorial-bootstrap.js',
   '/js/generate-boot.js',
   '/js/ripple.js',

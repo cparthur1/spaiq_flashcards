@@ -116,7 +116,7 @@ function injectImageEditorModalHtml() {
                     
                     <!-- Loading state -->
                     <div id="img-edit-loader" class="flex flex-col items-center justify-center gap-3">
-                        <div class="w-10 h-10 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin"></div>
+                        <m3-loading-indicator contained size="48px" aria-hidden="true" style="--m3-loading-indicator-color: #3b82f7; --m3-loading-indicator-container-color: #dbeafe;"></m3-loading-indicator>
                         <span class="text-xs font-medium text-[var(--md-sys-color-on-surface-variant,#475569)]" data-i18n="loading">${t('loading')}</span>
                     </div>
 

@@ -624,7 +624,7 @@ function injectModalHtml() {
             </div>
           </button>
           <div id="pay-and-generate-loading" class="hidden flex items-center justify-center gap-2 py-3 text-xs font-semibold text-[#3b82f7]">
-            <span class="material-symbols-rounded animate-spin text-lg">sync</span>
+            <m3-loading-indicator size="20px" aria-hidden="true" style="--m3-loading-indicator-color: #3b82f7;"></m3-loading-indicator>
             <span data-i18n="loading_stripe_checkout">${t('loading_stripe_checkout')}</span>
           </div>
         </div>
@@ -1164,7 +1164,7 @@ export function renderProModalContent() {
   container.innerHTML = `
     <div id="stripe-checkout-wrapper" class="space-y-3">
       <div id="checkout-form-loading" class="flex flex-col items-center justify-center p-6 text-gray-500 text-xs gap-2">
-        <span class="material-symbols-rounded text-2xl animate-spin text-blue-600">sync</span>
+        <m3-loading-indicator contained size="40px" aria-hidden="true" style="--m3-loading-indicator-color: #3b82f7; --m3-loading-indicator-container-color: #dbeafe;"></m3-loading-indicator>
         <span>${t('loading_stripe_form')}</span>
       </div>
       <div id="checkout-form"></div>

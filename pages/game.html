@@ -741,7 +741,7 @@
 
                 <!-- Thinking Message -->
                 <div id="voice-thinking-msg" class="hidden mt-2 flex items-center justify-center gap-2 text-sm font-semibold text-[#3b82f7] animate-pulse">
-                    <span class="material-symbols-rounded text-lg animate-spin">refresh</span>
+                    <m3-loading-indicator size="20px" aria-hidden="true" style="--m3-loading-indicator-color: #3b82f7;"></m3-loading-indicator>
                     <span data-i18n="gemini_thinking_voice">O Gemini está analisando sua explicação...</span>
                 </div>
 
@@ -1557,7 +1557,7 @@
     <!-- LOADING OVERLAY PARA RECEBIMENTO DE SESSÃO -->
     <div id="sync-overlay"
         class="hidden m3-fullscreen-overlay fixed inset-0 z-[200] bg-white flex flex-col items-center justify-center p-6 space-y-6">
-        <div class="w-16 h-16 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+        <m3-loading-indicator contained size="56px" aria-hidden="true" style="--m3-loading-indicator-color: #3b82f7; --m3-loading-indicator-container-color: #dbeafe;"></m3-loading-indicator>
         <div class="text-center">
             <h2 class="text-2xl font-bold mb-2" data-i18n="syncing_session_title">Sincronizando Sessão</h2>
             <p class="text-gray-500 mb-4" data-i18n="syncing_session_desc">Recebendo seus flashcards e progresso...</p>
