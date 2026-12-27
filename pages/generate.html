@@ -54,6 +54,7 @@
     <!-- KaTeX for LaTeX Math formula rendering -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css" integrity="sha384-GvrOXuhMATgEsSwCs4smul74iXGOixntILdUW9XmUC6+HX0sLNAK3q71HotJqlAn" crossorigin="anonymous">
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js" integrity="sha384-cpW21h6RZv/phavutF+AuVYrr+dA8xD9zs6FwLpaCct6O9ctzYFfFr4dgmgccOTx" crossorigin="anonymous" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" crossorigin="anonymous" defer></script>
     <script src="../js/console.js" defer></script>
     <script type="module" src="../js/typescale-init.js"></script>
     <style>
@@ -577,13 +578,13 @@
                         <span class="text-xs font-semibold text-purple-600" data-i18n="up_to_10_files">Até 10 arquivos</span>
                     </div>
                     <div class="relative border-2 border-dashed border-gray-300 rounded-2xl p-5 text-center hover:border-purple-500 hover:bg-purple-50/30 transition cursor-pointer bg-gray-50 group" id="modal-2-1-dropzone">
-                        <input type="file" id="modal-2-1-files" multiple accept=".pdf,.pptx,.ppt,.txt,.doc,.docx,image/*" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-20">
+                        <input type="file" id="modal-2-1-files" multiple accept=".pdf,.pptx,.ppt,.txt,.doc,.docx,image/*,video/*,.mp4,.webm,.mov,.mkv,.avi,.mpeg,.mpg,.m4v,.3gp" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-20">
                         <div id="modal-2-1-icons-container" class="flex flex-wrap justify-center gap-2 mb-2">
                             <div class="w-10 h-10 rounded-xl bg-purple-100/80 text-purple-600 flex items-center justify-center group-hover:scale-105 transition-transform">
                                 <span class="material-symbols-rounded text-2xl select-none">upload_file</span>
                             </div>
                         </div>
-                        <p class="font-semibold text-sm text-gray-800" id="modal-2-1-files-text" data-i18n="upload_slides_pdfs_photos">Upload de slides, PDFs, textos ou fotos</p>
+                        <p class="font-semibold text-sm text-gray-800" id="modal-2-1-files-text" data-i18n="video_upload_hint">PDF, PPTX, DOCX, TXT, Imagens ou Vídeos (MP4, WebM, MOV)</p>
                         <p class="text-xs text-gray-500 mt-1" id="modal-2-1-files-count" data-i18n="no_file_selected">Nenhum arquivo selecionado</p>
                     </div>
                     <!-- Selected File Chips with Readable Name, Size & Individual Remove Button (L164) -->
@@ -893,6 +894,19 @@
                                 </div>
                             </div>
 
+                            <!-- 5b. Selecione todas (select_all) -->
+                            <div class="m3-select-item" data-value="select_all" data-label="Selecione todas (Select-all)" data-icon="../assets/img/multiple choice.svg" role="option" aria-selected="false" tabindex="0">
+                                <div class="flex items-center gap-2.5 min-w-0">
+                                    <span class="material-symbols-rounded text-[20px] text-[#3b82f7] flex-shrink-0">checklist</span>
+                                    <span class="truncate" data-i18n="card_type_select_all">Selecione todas (Select-all)</span>
+                                </div>
+                                <div class="m3-select-check">
+                                    <svg class="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
+                                        <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
+                                    </svg>
+                                </div>
+                            </div>
+
                             <!-- 6. Comentário (divisor) -->
                             <div class="m3-select-item" data-value="divisor" data-label="Comentário" data-icon="../assets/img/comment.svg" role="option" aria-selected="false" tabindex="0">
                                 <div class="flex items-center gap-2.5 min-w-0">
@@ -941,7 +955,13 @@
 
                 <!-- Field: Question / Description -->
                 <div>
-                    <label id="creator-question-label" class="block text-xs font-bold uppercase tracking-wider text-gray-500 mb-1" data-i18n="question_concept_label">Pergunta / Descrição</label>
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                        <label id="creator-question-label" class="block text-xs font-bold uppercase tracking-wider text-gray-500" data-i18n="question_concept_label">Pergunta / Descrição</label>
+                        <button type="button" id="creator-q-insert-chart-btn" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#3b82f7] hover:bg-blue-50 px-2 py-0.5 rounded-full transition" data-i18n-title="chart_insert_btn">
+                            <span class="material-symbols-rounded text-sm">add_chart</span>
+                            <span data-i18n="chart_insert_btn">Inserir Gráfico</span>
+                        </button>
+                    </div>
                     <textarea id="creator-question" rows="2" class="w-full p-2.5 bg-gray-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 text-sm" placeholder="Escreva a pergunta ou conceito..." data-i18n-placeholder="question_placeholder"></textarea>
                 </div>
 
@@ -1019,7 +1039,13 @@
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold uppercase tracking-wider text-gray-500 mb-1" data-i18n="anki_desc_label">Resposta / Descrição Longa</label>
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <label class="block text-xs font-bold uppercase tracking-wider text-gray-500" data-i18n="anki_desc_label">Resposta / Descrição Longa</label>
+                            <button type="button" id="creator-anki-insert-chart-btn" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#3b82f7] hover:bg-blue-50 px-2 py-0.5 rounded-full transition" data-i18n-title="chart_insert_btn">
+                                <span class="material-symbols-rounded text-sm">add_chart</span>
+                                <span data-i18n="chart_insert_btn">Inserir Gráfico</span>
+                            </button>
+                        </div>
                         <textarea id="creator-ans-anki" rows="5" class="w-full p-2.5 bg-gray-50 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 text-sm resize-y" placeholder="Explicação detalhada revelada ao virar o cartão... Suporta Markdown, listas e fórmulas LaTeX ($x^2$)" data-i18n-placeholder="anki_desc_placeholder"></textarea>
                     </div>
                     <div>
@@ -1249,6 +1275,7 @@
                         <option value="fill" data-i18n="card_type_fill">Preencher</option>
                         <option value="anki" data-i18n="card_type_anki">Anki</option>
                         <option value="multiple_choice" data-i18n="card_type_mc">Múltipla escolha</option>
+                        <option value="select_all" data-i18n="card_type_select_all">Selecione todas (Select-all)</option>
                         <option value="image_arrows" data-i18n="card_type_image_arrows">Identificar na Imagem</option>
                         <option value="flowchart" data-i18n="card_type_flowchart">Fluxograma</option>
                         <option value="voice" data-i18n="card_type_voice" hidden>Explicar em Voz Alta</option>
@@ -1256,7 +1283,13 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs font-bold uppercase tracking-wider text-gray-500 mb-1" data-i18n="question_concept_label">Pergunta / Conceito</label>
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                        <label class="block text-xs font-bold uppercase tracking-wider text-gray-500" data-i18n="question_concept_label">Pergunta / Conceito</label>
+                        <button type="button" id="edit-card-q-insert-chart-btn" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#3b82f7] hover:bg-blue-50 px-2 py-0.5 rounded-full transition" data-i18n-title="chart_insert_btn">
+                            <span class="material-symbols-rounded text-sm">add_chart</span>
+                            <span data-i18n="chart_insert_btn">Inserir Gráfico</span>
+                        </button>
+                    </div>
                     <textarea id="edit-card-desc" rows="3" class="w-full p-2.5 bg-gray-50 border border-gray-300 rounded-xl focus:ring-2 text-sm"></textarea>
                 </div>
 
@@ -1303,7 +1336,13 @@
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold uppercase tracking-wider text-gray-500 mb-1" data-i18n="edit_detailed_answer_label">Resposta Detalhada</label>
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <label class="block text-xs font-bold uppercase tracking-wider text-gray-500" data-i18n="edit_detailed_answer_label">Resposta Detalhada</label>
+                            <button type="button" id="edit-card-anki-insert-chart-btn" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#3b82f7] hover:bg-blue-50 px-2 py-0.5 rounded-full transition" data-i18n-title="chart_insert_btn">
+                                <span class="material-symbols-rounded text-sm">add_chart</span>
+                                <span data-i18n="chart_insert_btn">Inserir Gráfico</span>
+                            </button>
+                        </div>
                         <textarea id="edit-card-anki-answer" rows="5" class="w-full p-2.5 bg-gray-50 border border-gray-300 rounded-xl focus:ring-2 text-sm resize-y" placeholder="Explicação detalhada... Suporta Markdown, listas e fórmulas LaTeX ($x^2$)" data-i18n-placeholder="edit_anki_placeholder"></textarea>
                     </div>
                 </div>

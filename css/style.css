@@ -5727,3 +5727,150 @@ body.dark-theme .pro-plan-tab-btn[aria-selected="true"] {
 
 
 
+
+/* --- SELECT-ALL CARD MODE (M3 Expressive Multi-Select) --- */
+.sa-option-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.9rem 1rem;
+    border-radius: 18px;
+    background: var(--md-sys-color-surface-container-lowest, #ffffff);
+    border: 2px solid var(--md-sys-color-outline-variant, #dbe2ee);
+    color: var(--md-sys-color-on-surface, #1a1c1e);
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1),
+                border-color 180ms ease,
+                background-color 180ms ease,
+                box-shadow 180ms ease,
+                opacity 180ms ease;
+}
+
+.sa-option-btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    border-color: #3b82f7;
+    box-shadow: 0 6px 14px rgba(59, 130, 247, 0.14);
+}
+
+.sa-option-btn:active:not(:disabled) {
+    transform: scale(0.985);
+}
+
+.sa-option-btn .sa-check-icon {
+    font-size: 1.35rem;
+    color: #94a3b8;
+    transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), color 180ms ease;
+}
+
+.sa-option-btn.is-selected {
+    background: #eff6ff;
+    border-color: #3b82f7;
+    box-shadow: 0 4px 12px rgba(59, 130, 247, 0.18);
+}
+
+.sa-option-btn.is-selected .sa-check-icon {
+    color: #3b82f7;
+    transform: scale(1.1);
+}
+
+.sa-option-btn.sa-correct {
+    background: #ecfdf5 !important;
+    border-color: #10b981 !important;
+    color: #065f46 !important;
+}
+
+.sa-option-btn.sa-correct .sa-check-icon {
+    color: #10b981 !important;
+}
+
+.sa-option-btn.sa-incorrect {
+    background: #fef2f2 !important;
+    border-color: #ef4444 !important;
+    color: #991b1b !important;
+}
+
+.sa-option-btn.sa-incorrect .sa-check-icon {
+    color: #ef4444 !important;
+}
+
+.sa-option-btn.sa-missed {
+    background: #fffbeb !important;
+    border: 2px dashed #f59e0b !important;
+    color: #92400e !important;
+}
+
+.sa-option-btn.sa-missed .sa-check-icon {
+    color: #f59e0b !important;
+}
+
+.sa-option-btn.sa-muted {
+    opacity: 0.55;
+}
+
+.sa-status-badge {
+    font-size: 0.68rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 0.18rem 0.5rem;
+    border-radius: 9999px;
+}
+
+.sa-badge-correct {
+    background: #d1fae5;
+    color: #065f46;
+}
+
+.sa-badge-incorrect {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.sa-badge-missed {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.sa-option-label p {
+    margin: 0;
+}
+
+/* --- CHART.JS EMBEDDED CARD CHARTS --- */
+.spaiq-chart-wrapper {
+    position: relative;
+    width: 100%;
+    max-width: 560px;
+    height: 240px;
+    margin: 0.75rem auto;
+    padding: 0.75rem 0.9rem;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 20px;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+}
+
+.spaiq-chart-wrapper canvas {
+    width: 100% !important;
+    height: 100% !important;
+}
+
+.spaiq-chart-error {
+    font-size: 0.78rem;
+    color: #b91c1c;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: 12px;
+    padding: 0.5rem 0.75rem;
+    margin: 0.5rem 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sa-option-btn,
+    .sa-option-btn .sa-check-icon {
+        transition: none !important;
+        transform: none !important;
+    }
+}

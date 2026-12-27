@@ -54,6 +54,7 @@
     <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous" defer></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css" integrity="sha384-GvrOXuhMATgEsSwCs4smul74iXGOixntILdUW9XmUC6+HX0sLNAK3q71HotJqlAn" crossorigin="anonymous">
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js" integrity="sha384-cpW21h6RZv/phavutF+AuVYrr+dA8xD9zs6FwLpaCct6O9ctzYFfFr4dgmgccOTx" crossorigin="anonymous" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" crossorigin="anonymous" defer></script>
     <script src="../js/console.js" defer></script>
 </head>
 
@@ -666,6 +667,20 @@
             <!-- Buttons dynamically generated in game.js -->
         </div>
 
+        <!-- Dynamic Select-All Area (Multi-select checkboxes) -->
+        <div id="select-all-answer-area" class="relative z-10 hidden mt-3 sm:mt-4 space-y-3" role="group" aria-label="Selecione todas as opções aplicáveis">
+            <div class="flex items-center justify-between gap-2 px-1">
+                <span class="text-xs font-semibold text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5">
+                    <span class="material-symbols-rounded text-base text-[#3b82f7]">checklist</span>
+                    <span data-i18n="select_all_instruction">Selecione todas as opções aplicáveis e confirme</span>
+                </span>
+                <span id="select-all-count-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#3b82f7] border border-blue-200/80 transition-all">0 selecionada(s)</span>
+            </div>
+            <div id="select-all-options-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <!-- Checkbox option buttons dynamically generated in game.js -->
+            </div>
+        </div>
+
         <!-- Anki Gamepad / Control Area -->
         <div id="anki-controls-area" class="mt-6 relative z-10 hidden">
             <!-- Unflipped: M3 Split Button (Tradicional vs Explique com voz) -->
@@ -832,7 +847,13 @@
 
             <div class="p-6 space-y-4 max-h-[70vh] overflow-y-auto custom-scrollbar">
                 <div>
-                    <label class="block text-xs font-bold uppercase tracking-wider text-[var(--md-sys-color-on-surface-variant)] mb-1" data-i18n="question_concept_label">Pergunta / Conceito</label>
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                        <label class="block text-xs font-bold uppercase tracking-wider text-[var(--md-sys-color-on-surface-variant)]" data-i18n="question_concept_label">Pergunta / Conceito</label>
+                        <button type="button" id="edit-q-insert-chart-btn" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#3b82f7] hover:bg-blue-50 px-2 py-0.5 rounded-full transition" data-i18n-title="chart_insert_btn">
+                            <span class="material-symbols-rounded text-sm">add_chart</span>
+                            <span data-i18n="chart_insert_btn">Inserir Gráfico</span>
+                        </button>
+                    </div>
                     <textarea id="edit-question-input" rows="3"
                         class="w-full p-3 bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl focus:border-blue-500 focus:outline-none resize-none text-sm text-[var(--md-sys-color-on-surface)]"></textarea>
                 </div>
@@ -869,7 +890,13 @@
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold uppercase tracking-wider text-[var(--md-sys-color-on-surface-variant)] mb-1" data-i18n="detailed_answer_label">Resposta Detalhada</label>
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <label class="block text-xs font-bold uppercase tracking-wider text-[var(--md-sys-color-on-surface-variant)]" data-i18n="detailed_answer_label">Resposta Detalhada</label>
+                            <button type="button" id="edit-anki-insert-chart-btn" class="inline-flex items-center gap-1 text-[11px] font-bold text-[#3b82f7] hover:bg-blue-50 px-2 py-0.5 rounded-full transition" data-i18n-title="chart_insert_btn">
+                                <span class="material-symbols-rounded text-sm">add_chart</span>
+                                <span data-i18n="chart_insert_btn">Inserir Gráfico</span>
+                            </button>
+                        </div>
                         <textarea id="edit-anki-answer-input" rows="5" spellcheck="false"
                             class="w-full p-3 bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] rounded-2xl focus:border-blue-500 focus:outline-none resize-y text-sm text-[var(--md-sys-color-on-surface)]" placeholder="Explicação detalhada... Suporta Markdown, listas e fórmulas LaTeX ($x^2$)" data-i18n-placeholder="anki_answer_placeholder"></textarea>
                     </div>

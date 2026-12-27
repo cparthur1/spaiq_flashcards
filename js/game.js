@@ -1,4 +1,5 @@
 import { normalizeString, calculateSimilarity, shuffleArray, ROUTES, renderMathAndMarkdown, sanitizeHtml, generateSecureId, stripHtml, escapeHtml, sanitizeImageUrl, safeJsonParse, parseDeckBackupPayload, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openWithMotion, closeWithMotion, openModalWithMotion, closeModalWithMotion, triggerSpringPop, buildGoogleProChipHtml } from './utils.js';
+import { mountChartsInContainer, openChartBuilderDialog } from './chart-renderer.js';
 import { isPlayableCard, calculateThinkingGap, calculateProportionalStepGap, recordNormalCardOutcome, revertNormalCardErrorOnAiCorrection, resetCardForNewSession, selectNextCard, isLeechCard, shouldGraduateCard, formatTimeDisplay, getCardTopic } from './engine/scheduler.js';
 import { getDailyStreak, recordDailyCardAnswered, inferNotebookQuality, calculateNotebookNextSchedule, selectNextNotebookCard, getNotebookDueCounts, isDifficultCard, getTodayDateString, recordNotebookGoalBeaten, getNotebookDailyGoal, getNotebookSchedulerMode, setNotebookSchedulerMode } from './engine/notebook-scheduler.js';
 import {
@@ -168,6 +169,9 @@ const openDoubleAnswerArea = document.getElementById('open-double-answer-area');
 const answerInput1 = document.getElementById('answer-input-1');
 const answerInput2 = document.getElementById('answer-input-2');
 const mcAnswerArea = document.getElementById('mc-answer-area');
+const selectAllAnswerArea = document.getElementById('select-all-answer-area');
+const selectAllOptionsGrid = document.getElementById('select-all-options-grid');
+const selectAllCountBadge = document.getElementById('select-all-count-badge');
 
 const imageArrowsAnswerArea = document.getElementById('image-arrows-answer-area');
 const imageArrowsProgressBadge = document.getElementById('image-arrows-progress-badge');
@@ -332,6 +336,7 @@ function getNormalizedCardType(card) {
     if (card.type === 'voice') return 'voice';
     if (card.type === 'image_arrows') return 'image_arrows';
     if (card.type === 'multiple_choice' && card.options) return 'multiple_choice';
+    if (card.type === 'select_all' && card.options) return 'select_all';
     if (card.type === 'open_double') return 'open_double';
     if (card.type === 'fill') return 'fill';
     if (card.type === 'flowchart') return 'flowchart';
@@ -3335,6 +3340,7 @@ function showDeckCompletionScreen() {
         openAnswerArea?.classList.add('hidden');
         openDoubleAnswerArea?.classList.add('hidden');
         mcAnswerArea?.classList.add('hidden');
+        selectAllAnswerArea?.classList.add('hidden');
         flashcardAnswerForm?.classList.add('hidden');
         correctionOptions?.classList.add('hidden');
 
@@ -3483,6 +3489,7 @@ function loadQuestion() {
             correctionOptions?.classList.add('hidden');
             ankiControlsArea?.classList.add('hidden');
             mcAnswerArea?.classList.add('hidden');
+        selectAllAnswerArea?.classList.add('hidden');
             openAnswerArea?.classList.add('hidden');
             return;
         }
@@ -3524,6 +3531,7 @@ function loadQuestion() {
                 correctionOptions?.classList.add('hidden');
                 ankiControlsArea?.classList.add('hidden');
                 mcAnswerArea?.classList.add('hidden');
+        selectAllAnswerArea?.classList.add('hidden');
                 openAnswerArea?.classList.add('hidden');
                 return;
             }
@@ -3691,6 +3699,7 @@ function loadQuestion() {
     openAnswerArea.classList.add('hidden');
     openDoubleAnswerArea.classList.add('hidden');
     mcAnswerArea.classList.add('hidden');
+    if (selectAllAnswerArea) selectAllAnswerArea.classList.add('hidden');
     if (ankiAnswerContainer) ankiAnswerContainer.classList.add('hidden');
     if (ankiControlsArea) ankiControlsArea.classList.add('hidden');
     if (voiceControlsArea) voiceControlsArea.classList.add('hidden');
@@ -3699,6 +3708,7 @@ function loadQuestion() {
     resetVoiceUIState();
     if (questionCard) questionCard.classList.remove('anki-flippable-card');
     if (flowchartAnswerArea) flowchartAnswerArea.classList.add('hidden');
+    if (selectAllAnswerArea) selectAllAnswerArea.classList.add('hidden');
     flowchartState.locked = false;
     if (imageArrowsAnswerArea) imageArrowsAnswerArea.classList.add('hidden');
 
@@ -3729,6 +3739,10 @@ function loadQuestion() {
         mcAnswerArea.classList.remove('hidden');
         submitBtn.classList.add('hidden'); // MCQ submits on click
         renderDynamicMcOptions(currentQuestion.options);
+    } else if (currentQuestion.type === 'select_all' && Array.isArray(currentQuestion.options) && currentQuestion.options.filter(Boolean).length > 0) {
+        if (selectAllAnswerArea) selectAllAnswerArea.classList.remove('hidden');
+        submitBtn.classList.remove('hidden');
+        renderDynamicSelectAllOptions(currentQuestion);
     } else if (currentQuestion.type === 'open_double') {
         openDoubleAnswerArea.classList.remove('hidden');
         submitBtn.classList.remove('hidden');
@@ -3755,6 +3769,8 @@ function loadQuestion() {
             card: currentQuestion
         }
     }));
+
+    mountChartsInContainer(questionCard);
 
     resetTutorChatSession();
 
@@ -3825,6 +3841,168 @@ function renderDynamicMcOptions(rawOptions) {
         btn.onclick = () => handleMCSubmit(btn);
         mcAnswerArea.appendChild(btn);
     });
+}
+
+function updateSelectAllCountBadge() {
+    if (!selectAllCountBadge || !selectAllOptionsGrid) return;
+    const selectedCount = selectAllOptionsGrid.querySelectorAll('.sa-option-btn.is-selected').length;
+    selectAllCountBadge.textContent = t('select_all_selected_count', { count: selectedCount });
+    selectAllCountBadge.classList.toggle('bg-[#3b82f7]', selectedCount > 0);
+    selectAllCountBadge.classList.toggle('text-white', selectedCount > 0);
+    selectAllCountBadge.classList.toggle('border-[#3b82f7]', selectedCount > 0);
+    selectAllCountBadge.classList.toggle('bg-blue-50', selectedCount === 0);
+    selectAllCountBadge.classList.toggle('text-[#3b82f7]', selectedCount === 0);
+    selectAllCountBadge.classList.toggle('border-blue-200/80', selectedCount === 0);
+}
+
+function getSelectAllCorrectSet(card) {
+    const options = Array.isArray(card?.options) ? card.options : [];
+    const correctSet = new Set();
+    if (Array.isArray(card?.correctOptionIndices) && card.correctOptionIndices.length > 0) {
+        card.correctOptionIndices.forEach(idx => {
+            const n = Number(idx);
+            if (Number.isInteger(n) && n >= 0 && n < options.length) correctSet.add(n);
+        });
+    }
+    if (correctSet.size === 0 && typeof card?.answer === 'string' && card.answer.trim()) {
+        const expectedNorms = new Set(card.answer.split(';').map(s => normalizeString(s)).filter(Boolean));
+        options.forEach((opt, idx) => {
+            if (expectedNorms.has(normalizeString(opt))) correctSet.add(idx);
+        });
+    }
+    return correctSet;
+}
+
+function renderDynamicSelectAllOptions(card) {
+    if (!selectAllOptionsGrid) return;
+    selectAllOptionsGrid.innerHTML = '';
+    const indexedOptions = (card.options || [])
+        .map((text, originalIndex) => ({ text: String(text || '').trim(), originalIndex }))
+        .filter(item => item.text.length > 0);
+
+    shuffleArray(indexedOptions);
+
+    if (indexedOptions.length <= 2) {
+        selectAllOptionsGrid.className = "grid grid-cols-1 sm:grid-cols-2 gap-3 relative z-10";
+    } else if (indexedOptions.length === 3) {
+        selectAllOptionsGrid.className = "grid grid-cols-1 sm:grid-cols-3 gap-3 relative z-10";
+    } else {
+        selectAllOptionsGrid.className = "grid grid-cols-1 sm:grid-cols-2 gap-3 relative z-10";
+    }
+
+    indexedOptions.forEach((item, displayIdx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = "sa-option-btn w-full text-left";
+        btn.dataset.optionIndex = String(item.originalIndex);
+        btn.dataset.optionText = item.text;
+        btn.setAttribute('aria-pressed', 'false');
+
+        const checkIcon = document.createElement('span');
+        checkIcon.className = "material-symbols-rounded sa-check-icon flex-shrink-0";
+        checkIcon.textContent = 'check_box_outline_blank';
+
+        const textSpan = document.createElement('span');
+        textSpan.className = "sa-option-label flex-1 min-w-0";
+        textSpan.innerHTML = renderMathAndMarkdown(item.text);
+
+        const statusBadge = document.createElement('span');
+        statusBadge.className = "sa-status-badge hidden flex-shrink-0";
+
+        const keyBadge = document.createElement('span');
+        keyBadge.className = "mc-key-badge flex-shrink-0";
+        keyBadge.textContent = String(displayIdx + 1);
+        keyBadge.title = t('key_shortcut_title', { key: displayIdx + 1 });
+
+        btn.append(checkIcon, textSpan, statusBadge, keyBadge);
+
+        btn.addEventListener('click', () => {
+            if (btn.disabled) return;
+            const sel = window.getSelection();
+            if (sel && !sel.isCollapsed && sel.toString().trim().length > 0 && btn.contains(sel.anchorNode)) {
+                return;
+            }
+            const nowSelected = !btn.classList.contains('is-selected');
+            btn.classList.toggle('is-selected', nowSelected);
+            btn.setAttribute('aria-pressed', nowSelected ? 'true' : 'false');
+            checkIcon.textContent = nowSelected ? 'check_box' : 'check_box_outline_blank';
+            updateSelectAllCountBadge();
+        });
+
+        selectAllOptionsGrid.appendChild(btn);
+    });
+
+    updateSelectAllCountBadge();
+}
+
+function handleSelectAllSubmit() {
+    if (isOpenSubmitting || submitBtn.disabled || isBeingCorrected || currentQuestion?.isBeingCorrected || isAnimating) {
+        return;
+    }
+    if (!selectAllOptionsGrid) return;
+
+    const btns = Array.from(selectAllOptionsGrid.querySelectorAll('.sa-option-btn'));
+    const selectedBtns = btns.filter(b => b.classList.contains('is-selected'));
+
+    if (selectedBtns.length === 0) {
+        selectAllOptionsGrid.classList.remove('card-shake');
+        void selectAllOptionsGrid.offsetWidth;
+        selectAllOptionsGrid.classList.add('card-shake');
+        setTimeout(() => selectAllOptionsGrid.classList.remove('card-shake'), 450);
+        return;
+    }
+
+    isOpenSubmitting = true;
+    const correctSet = getSelectAllCorrectSet(currentQuestion);
+    const selectedSet = new Set(selectedBtns.map(b => Number(b.dataset.optionIndex)));
+
+    let isCorrect = selectedSet.size === correctSet.size;
+    if (isCorrect) {
+        for (const idx of correctSet) {
+            if (!selectedSet.has(idx)) {
+                isCorrect = false;
+                break;
+            }
+        }
+    }
+
+    currentQuestion._lastUserAnswer = selectedBtns.map(b => b.dataset.optionText || '').filter(Boolean).join(' ; ');
+
+    btns.forEach(btn => {
+        btn.disabled = true;
+        const idx = Number(btn.dataset.optionIndex);
+        const wasSelected = selectedSet.has(idx);
+        const isOptCorrect = correctSet.has(idx);
+        const icon = btn.querySelector('.sa-check-icon');
+        const badge = btn.querySelector('.sa-status-badge');
+
+        if (wasSelected && isOptCorrect) {
+            btn.classList.add('sa-correct');
+            if (icon) icon.textContent = 'check_circle';
+            if (badge) {
+                badge.textContent = t('select_all_correct_badge');
+                badge.className = 'sa-status-badge sa-badge-correct';
+            }
+        } else if (wasSelected && !isOptCorrect) {
+            btn.classList.add('sa-incorrect');
+            if (icon) icon.textContent = 'cancel';
+            if (badge) {
+                badge.textContent = t('select_all_wrong_badge');
+                badge.className = 'sa-status-badge sa-badge-incorrect';
+            }
+        } else if (!wasSelected && isOptCorrect) {
+            btn.classList.add('sa-missed');
+            if (icon) icon.textContent = 'add_circle';
+            if (badge) {
+                badge.textContent = t('select_all_missed_badge');
+                badge.className = 'sa-status-badge sa-badge-missed';
+            }
+        } else {
+            btn.classList.add('sa-muted');
+        }
+    });
+
+    showFeedback(isCorrect);
 }
 
 // --- ANKI & VOICE RESPONSE MODE CONTROLLER (M3 SPLIT BUTTON) ---
@@ -3951,6 +4129,7 @@ function cancelActiveAnkiFlipAnimation() {
 function revealAnkiAnswerContent({ showAnkiControls = true } = {}) {
     if (ankiAnswerContainer) {
         ankiAnswerText.innerHTML = renderMathAndMarkdown(currentQuestion.answer || '');
+        mountChartsInContainer(ankiAnswerText);
         const ansImg = currentQuestion?.answerImage || currentQuestion?.answerImageUrl || currentQuestion?.ansImage || '';
         setupCardImageWithPlaceholder(
             ansImg,
@@ -4994,6 +5173,7 @@ function resetUI() {
     if (voiceEvaluatedControls) voiceEvaluatedControls.classList.add('hidden');
     resetVoiceUIState();
     if (flowchartAnswerArea) flowchartAnswerArea.classList.add('hidden');
+    if (selectAllAnswerArea) selectAllAnswerArea.classList.add('hidden');
     flowchartState.locked = false;
 
     submitBtn.disabled = false;
@@ -5304,6 +5484,10 @@ function handleOpenSubmit() {
         handleFlowchartSubmit();
         return;
     }
+    if (type === 'select_all') {
+        handleSelectAllSubmit();
+        return;
+    }
 
     const ans1 = normalizeString(answerInput.value);
     const ans1_d = normalizeString(answerInput1.value);
@@ -5398,6 +5582,8 @@ function showFeedback(isCorrect, element) {
             userAnswer = `${answerInput1.value} ; ${answerInput2.value}`;
         } else if (currentQuestion.type === 'multiple_choice') {
             userAnswer = element ? (element.dataset.optionText || element.querySelector('.mc-option-label')?.textContent || element.textContent) : "";
+        } else if (currentQuestion.type === 'select_all') {
+            userAnswer = currentQuestion._lastUserAnswer || "";
         } else if (currentQuestion.type === 'fill') {
             const fillInputs = Array.from(questionCard.querySelectorAll('.fill-blank-input'));
             userAnswer = currentQuestion._lastUserAnswer || fillInputs.map(inp => inp.value.trim()).join(' ; ');
@@ -5671,6 +5857,7 @@ function updateFeedbackText() {
     if (currentQuestion && (isBeingCorrected || currentQuestion.isBeingCorrected)) {
         if (bodyElem && currentQuestion.type !== 'fill') {
             bodyElem.innerHTML = renderMathAndMarkdown(currentQuestion.description || '');
+            mountChartsInContainer(bodyElem);
         }
         if (feedbackElem) {
             feedbackElem.replaceChildren();
@@ -9460,6 +9647,14 @@ initInputController({
         return false;
     },
     onSelectMcOption: (keyNum) => {
+        if (currentQuestion?.type === 'select_all') {
+            const saBtns = selectAllOptionsGrid?.querySelectorAll('.sa-option-btn') || [];
+            if (saBtns[keyNum - 1] && !saBtns[keyNum - 1].disabled) {
+                saBtns[keyNum - 1].click();
+                return true;
+            }
+            return false;
+        }
         const btns = mcAnswerArea?.querySelectorAll('.mc-option-btn') || [];
         if (btns[keyNum - 1] && !btns[keyNum - 1].disabled) {
             btns[keyNum - 1].click();
@@ -9969,22 +10164,41 @@ if (editCropAnsImageBtn) {
     });
 }
 
-// Edit Modal MCQ Options
-function renderEditMcOptions(options = ["", "", "", ""], correctAnswer = "") {
+// Edit Modal MCQ & Select-All Options
+let editMcIsMultiSelect = false;
+function renderEditMcOptions(options = ["", "", "", ""], correctAnswer = "", { multiSelect = false, correctIndices = null } = {}) {
     if (!editMcOptionsList) return;
+    editMcIsMultiSelect = Boolean(multiSelect);
     editMcOptionsList.innerHTML = '';
+
+    const correctSet = new Set();
+    if (multiSelect) {
+        if (Array.isArray(correctIndices)) {
+            correctIndices.forEach(idx => {
+                if (Number.isInteger(idx) && idx >= 0 && idx < options.length) correctSet.add(idx);
+            });
+        } else if (typeof correctAnswer === 'string' && correctAnswer.trim()) {
+            const parts = new Set(correctAnswer.split(';').map(s => s.trim().toLowerCase()).filter(Boolean));
+            options.forEach((opt, idx) => {
+                if (parts.has(String(opt || '').trim().toLowerCase())) correctSet.add(idx);
+            });
+        }
+    }
+
+    const maxOpts = multiSelect ? 8 : 6;
+
     options.forEach((optText, i) => {
-        const isCorrect = optText === correctAnswer;
+        const isCorrect = multiSelect ? correctSet.has(i) : (optText === correctAnswer);
         const row = document.createElement('div');
         row.className = "flex items-center gap-2";
 
-        const radio = document.createElement('input');
-        radio.type = 'radio';
-        radio.name = 'edit-mc-correct';
-        radio.value = String(i);
-        if (isCorrect) radio.checked = true;
-        radio.className = 'w-4 h-4 text-blue-600 focus:ring-blue-500 cursor-pointer';
-        radio.title = t('mark_as_correct_option');
+        const selector = document.createElement('input');
+        selector.type = multiSelect ? 'checkbox' : 'radio';
+        selector.name = 'edit-mc-correct';
+        selector.value = String(i);
+        if (isCorrect) selector.checked = true;
+        selector.className = 'w-4 h-4 text-blue-600 focus:ring-blue-500 cursor-pointer';
+        selector.title = t('mark_as_correct_option');
 
         const textInput = document.createElement('input');
         textInput.type = 'text';
@@ -10003,28 +10217,39 @@ function renderEditMcOptions(options = ["", "", "", ""], correctAnswer = "") {
                 appAlert(t('mc_min_options_error'), { variant: 'warning' });
                 return;
             }
+            const checkedIndices = Array.from(document.querySelectorAll('input[name="edit-mc-correct"]:checked'))
+                .map(el => parseInt(el.value, 10))
+                .filter(idx => idx !== i)
+                .map(idx => (idx > i ? idx - 1 : idx));
             currentVals.splice(i, 1);
-            renderEditMcOptions(currentVals, correctAnswer);
+            renderEditMcOptions(currentVals, correctAnswer, { multiSelect: editMcIsMultiSelect, correctIndices: checkedIndices });
         });
 
-        row.append(radio, textInput, removeBtn);
+        row.append(selector, textInput, removeBtn);
         editMcOptionsList.appendChild(row);
     });
 
     if (editAddMcOptBtn) {
-        editAddMcOptBtn.classList.toggle('hidden', options.length >= 6);
+        editAddMcOptBtn.classList.toggle('hidden', options.length >= maxOpts);
     }
 }
 
 if (editAddMcOptBtn) {
     editAddMcOptBtn.addEventListener('click', () => {
         const currentVals = Array.from(document.querySelectorAll('.edit-mc-opt-val')).map(inp => inp.value);
-        if (currentVals.length >= 6) return;
+        const maxOpts = editMcIsMultiSelect ? 8 : 6;
+        if (currentVals.length >= maxOpts) return;
         currentVals.push("");
-        const checkedRadio = document.querySelector('input[name="edit-mc-correct"]:checked');
-        const correctIdx = checkedRadio ? parseInt(checkedRadio.value) : 0;
-        const curCorrect = currentVals[correctIdx] || "";
-        renderEditMcOptions(currentVals, curCorrect);
+        if (editMcIsMultiSelect) {
+            const checkedIndices = Array.from(document.querySelectorAll('input[name="edit-mc-correct"]:checked'))
+                .map(el => parseInt(el.value, 10));
+            renderEditMcOptions(currentVals, "", { multiSelect: true, correctIndices: checkedIndices });
+        } else {
+            const checkedRadio = document.querySelector('input[name="edit-mc-correct"]:checked');
+            const correctIdx = checkedRadio ? parseInt(checkedRadio.value) : 0;
+            const curCorrect = currentVals[correctIdx] || "";
+            renderEditMcOptions(currentVals, curCorrect);
+        }
     });
 }
 
@@ -10057,15 +10282,22 @@ const gameEditAnkiVoiceBtn = document.getElementById('game-edit-anki-mode-voice'
 if (gameEditAnkiTradBtn) gameEditAnkiTradBtn.addEventListener('click', () => setGameEditAnkiDefaultResponse('traditional'));
 if (gameEditAnkiVoiceBtn) gameEditAnkiVoiceBtn.addEventListener('click', () => setGameEditAnkiDefaultResponse('voice'));
 
+document.getElementById('edit-q-insert-chart-btn')?.addEventListener('click', () => {
+    openChartBuilderDialog({ targetTextarea: editQuestionInput });
+});
+document.getElementById('edit-anki-insert-chart-btn')?.addEventListener('click', () => {
+    openChartBuilderDialog({ targetTextarea: editAnkiAnswerInput });
+});
+
 editBtn.addEventListener('click', () => {
     editQuestionInput.value = currentQuestion.description || '';
 
     const cardType = currentQuestion.type || 'open';
-    if (editAnswer1Group) editAnswer1Group.classList.toggle('hidden', cardType === 'anki' || cardType === 'multiple_choice' || cardType === 'fill' || cardType === 'image_arrows' || cardType === 'voice' || cardType === 'flowchart');
+    if (editAnswer1Group) editAnswer1Group.classList.toggle('hidden', cardType === 'anki' || cardType === 'multiple_choice' || cardType === 'select_all' || cardType === 'fill' || cardType === 'image_arrows' || cardType === 'voice' || cardType === 'flowchart');
     if (editAnswer2Group) editAnswer2Group.classList.toggle('hidden', cardType !== 'open_double');
     if (editAnkiAnswerGroup) editAnkiAnswerGroup.classList.toggle('hidden', cardType !== 'anki');
     if (editVoiceAnswerGroup) editVoiceAnswerGroup.classList.toggle('hidden', cardType !== 'voice');
-    if (editMcOptionsGroup) editMcOptionsGroup.classList.toggle('hidden', cardType !== 'multiple_choice');
+    if (editMcOptionsGroup) editMcOptionsGroup.classList.toggle('hidden', cardType !== 'multiple_choice' && cardType !== 'select_all');
     if (editAnsImageGroup) editAnsImageGroup.classList.toggle('hidden', cardType !== 'anki');
     if (editFillAnswerGroup) editFillAnswerGroup.classList.toggle('hidden', cardType !== 'fill');
     if (editImageArrowsGroup) editImageArrowsGroup.classList.toggle('hidden', cardType !== 'image_arrows');
@@ -10088,7 +10320,12 @@ editBtn.addEventListener('click', () => {
     } else if (cardType === 'voice') {
         if (editVoiceAnswerInput) editVoiceAnswerInput.value = currentQuestion.answer || '';
     } else if (cardType === 'multiple_choice') {
-        renderEditMcOptions(currentQuestion.options || ["", "", "", ""], currentQuestion.answer);
+        renderEditMcOptions(currentQuestion.options || ["", "", "", ""], currentQuestion.answer, { multiSelect: false });
+    } else if (cardType === 'select_all') {
+        renderEditMcOptions(currentQuestion.options || ["", "", "", ""], currentQuestion.answer, {
+            multiSelect: true,
+            correctIndices: currentQuestion.correctOptionIndices
+        });
     } else if (cardType === 'image_arrows') {
         renderEditArrowsInputs(currentQuestion.imageArrows || []);
     } else if (cardType === 'flowchart') {
@@ -10149,6 +10386,21 @@ saveEditBtn.addEventListener('click', () => {
         const correctIdx = checkedRadio ? parseInt(checkedRadio.value) : 0;
         currentQuestion.options = options;
         currentQuestion.answer = optInputs[correctIdx]?.value.trim() || options[0];
+    } else if (cardType === 'select_all') {
+        const optInputs = Array.from(document.querySelectorAll('.edit-mc-opt-val'));
+        const options = [];
+        const correctOptionIndices = [];
+        optInputs.forEach((inp, idx) => {
+            const val = inp.value.trim();
+            if (!val) return;
+            const cb = document.querySelector(`input[name="edit-mc-correct"][value="${idx}"]`);
+            if (cb && cb.checked) correctOptionIndices.push(options.length);
+            options.push(val);
+        });
+        if (correctOptionIndices.length === 0 && options.length > 0) correctOptionIndices.push(0);
+        currentQuestion.options = options;
+        currentQuestion.correctOptionIndices = correctOptionIndices;
+        currentQuestion.answer = correctOptionIndices.map(i => options[i]).filter(Boolean).join('; ');
     } else if (cardType === 'image_arrows') {
         const arrowInputs = Array.from(document.querySelectorAll('.edit-arrow-val'));
         arrowInputs.forEach((inp, idx) => {

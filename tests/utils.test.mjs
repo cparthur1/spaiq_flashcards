@@ -9,7 +9,8 @@ import {
     normalizeCard,
     normalizeDeckCards,
     parseStructuredTxtCards,
-    parseDeckBackupPayload
+    parseDeckBackupPayload,
+    renderMathAndMarkdown
 } from '../js/utils.js';
 
 test('sanitizeImageUrl allows safe schemes and blocks XSS/SVG payloads', () => {
@@ -98,6 +99,47 @@ test('parseStructuredTxtCards parses canonical TXT syntaxes accurately', () => {
     assert.equal(parsed[4].type, 'multiple_choice');
     assert.equal(parsed[4].options[0], 'Insulina');
     assert.equal(parsed[5].type, 'anki');
+
+    const selectAllParsed = parseStructuredTxtCards('(select-all) Mitocôndria; Cloroplasto : Organelas com DNA próprio');
+    assert.equal(selectAllParsed.length, 1);
+    assert.equal(selectAllParsed[0].type, 'select_all');
+    assert.deepEqual(selectAllParsed[0].correctOptionIndices, [0, 1]);
+    assert.equal(selectAllParsed[0].options[0], 'Mitocôndria');
+    assert.equal(selectAllParsed[0].options[1], 'Cloroplasto');
+});
+
+test('normalizeCard normalizes select_all cards and aliases safely', () => {
+    const c1 = normalizeCard({
+        type: 'select-all',
+        description: 'Marque os gases nobres:',
+        options: ['Hélio', 'Oxigênio', 'Neônio', 'Argônio'],
+        correctOptionIndices: [3, 0, 2, 2, 99]
+    });
+    assert.equal(c1.type, 'select_all');
+    assert.deepEqual(c1.correctOptionIndices, [0, 2, 3]);
+    assert.equal(c1.answer, 'Hélio; Neônio; Argônio');
+
+    const c2 = normalizeCard({
+        type: 'select_all',
+        description: 'Quais são pares?',
+        options: ['2', '3', '4', '5'],
+        answer: '2; 4'
+    });
+    assert.deepEqual(c2.correctOptionIndices, [0, 2]);
+});
+
+test('renderMathAndMarkdown extracts ```chart blocks into spaiq-chart-host elements', () => {
+    const prevDomPurify = globalThis.DOMPurify;
+    try {
+        globalThis.DOMPurify = { sanitize: (h) => h, addHook: () => {} };
+        const md = 'Analise o gráfico:\n```chart\n{"type":"bar","data":{"labels":["A","B"],"datasets":[{"label":"X","data":[1,2]}]}}\n```';
+        const html = renderMathAndMarkdown(md);
+        assert.equal(html.includes('spaiq-chart-host'), true);
+        assert.equal(html.includes('data-chart-config='), true);
+    } finally {
+        if (prevDomPurify !== undefined) globalThis.DOMPurify = prevDomPurify;
+        else delete globalThis.DOMPurify;
+    }
 });
 
 test('parseDeckBackupPayload validates array and object backup payloads', () => {

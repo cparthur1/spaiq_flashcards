@@ -216,7 +216,7 @@ export function sanitizeHtml(html, extraConfig = {}) {
     if (typeof DOMPurify !== 'undefined' && typeof DOMPurify.sanitize === 'function') {
         ensureDomPurifyHooks();
         const addTags = ['semantics', 'annotation', 'mark', ...(extraConfig.ADD_TAGS || [])];
-        const addAttr = ['target', 'rel', 'referrerpolicy', 'class', 'style', 'aria-hidden', 'columnspacing', 'columnalign', 'rowspacing', ...(extraConfig.ADD_ATTR || [])];
+        const addAttr = ['target', 'rel', 'referrerpolicy', 'class', 'style', 'aria-hidden', 'columnspacing', 'columnalign', 'rowspacing', 'data-chart-config', ...(extraConfig.ADD_ATTR || [])];
         return DOMPurify.sanitize(html, {
             USE_PROFILES: { html: true, mathMl: true, svg: true },
             ...extraConfig,
@@ -407,9 +407,26 @@ export function renderMathAndMarkdown(text) {
     }
 
     const mathBlocks = [];
+    const chartBlocks = [];
+
+    // 0. Temporarily extract ```chart / ```chartjs fenced blocks before Markdown parsing
+    let placeholderText = text.replace(/```(?:chartjs|chart)\s*\r?\n([\s\S]*?)```/gi, (match, rawJson) => {
+        const trimmed = String(rawJson || '').trim();
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                const placeholder = `%%CHART_BLOCK_${chartBlocks.length}%%`;
+                chartBlocks.push(encodeURIComponent(JSON.stringify(parsed)));
+                return `\n${placeholder}\n`;
+            }
+        } catch (_) {
+            // Keep original fenced code block if JSON is invalid
+        }
+        return match;
+    });
 
     // 1. Temporarily extract block math (\[...\] and $$...$$)
-    let placeholderText = text.replace(/\\\[([\s\S]*?)\\\]/g, (match, math) => {
+    placeholderText = placeholderText.replace(/\\\[([\s\S]*?)\\\]/g, (match, math) => {
         const placeholder = `%%BLOCK_MATH_${mathBlocks.length}%%`;
         mathBlocks.push({ type: 'BLOCK', text: math });
         return placeholder;
@@ -482,6 +499,15 @@ export function renderMathAndMarkdown(text) {
         if (!mathItem) return match;
         return type === 'BLOCK' ? `$$${mathItem.text}$$` : `$${mathItem.text}$`;
     });
+
+    // 7b. Restore Chart.js host placeholders
+    if (chartBlocks.length > 0) {
+        html = html.replace(/(?:<p>\s*)?%%CHART_BLOCK_(\d+)%%(?:\s*<\/p>)?/g, (match, index) => {
+            const encoded = chartBlocks[parseInt(index, 10)];
+            if (!encoded) return '';
+            return `<div class="spaiq-chart-host" data-chart-config="${encoded}"></div>`;
+        });
+    }
 
     // 8. Sanitize HTML via DOMPurify to prevent XSS (preserving KaTeX MathML, SVG, and <mark> elements)
     const sanitizedResult = sanitizeHtml(html);
@@ -756,6 +782,7 @@ const VALID_CARD_TYPES = new Set([
     'open_double',
     'fill',
     'multiple_choice',
+    'select_all',
     'anki',
     'flowchart',
     'divisor',
@@ -773,7 +800,10 @@ const VALID_CARD_TYPES = new Set([
 export function normalizeCard(rawCard, { index = 0, existingCard = null, preserveId = true } = {}) {
     if (!rawCard || typeof rawCard !== 'object' || Array.isArray(rawCard)) return null;
 
-    const rawType = String(rawCard.type || existingCard?.type || 'open').trim().toLowerCase();
+    let rawType = String(rawCard.type || existingCard?.type || 'open').trim().toLowerCase();
+    if (rawType === 'select-all' || rawType === 'selectall' || rawType === 'marcar_todas') {
+        rawType = 'select_all';
+    }
     const type = VALID_CARD_TYPES.has(rawType) ? (rawType === 'divider' ? 'divisor' : rawType) : 'open';
 
     const existingId = preserveId ? (existingCard?.id || rawCard.id) : null;
@@ -838,6 +868,43 @@ export function normalizeCard(rawCard, { index = 0, existingCard = null, preserv
         const parsedIdx = Number(rawCorrect);
         card.correctOptionIndex = (Number.isInteger(parsedIdx) && parsedIdx >= 0 && parsedIdx < card.options.length) ? parsedIdx : 0;
         card.answer = String(rawCard.answer ?? card.options[card.correctOptionIndex] ?? '');
+    } else if (type === 'select_all') {
+        card.options = Array.isArray(rawCard.options)
+            ? rawCard.options.map(o => String(o ?? '')).filter(Boolean).slice(0, 10)
+            : [];
+        const rawIndices = Array.isArray(rawCard.correctOptionIndices)
+            ? rawCard.correctOptionIndices
+            : (Array.isArray(rawCard.correctIndices) ? rawCard.correctIndices : null);
+        let validIndices = [];
+        if (rawIndices) {
+            validIndices = [...new Set(
+                rawIndices
+                    .map(v => Number(v))
+                    .filter(idx => Number.isInteger(idx) && idx >= 0 && idx < card.options.length)
+            )].sort((a, b) => a - b);
+        }
+        if (validIndices.length === 0 && Array.isArray(rawCard.correctAnswers) && rawCard.correctAnswers.length > 0) {
+            const normSet = new Set(rawCard.correctAnswers.map(a => String(a ?? '').trim().toLowerCase()).filter(Boolean));
+            validIndices = card.options
+                .map((opt, idx) => normSet.has(opt.trim().toLowerCase()) ? idx : -1)
+                .filter(idx => idx !== -1);
+        }
+        if (validIndices.length === 0 && typeof rawCard.answer === 'string' && rawCard.answer.trim()) {
+            const parts = rawCard.answer.split(';').map(p => p.trim().toLowerCase()).filter(Boolean);
+            const normSet = new Set(parts);
+            validIndices = card.options
+                .map((opt, idx) => normSet.has(opt.trim().toLowerCase()) ? idx : -1)
+                .filter(idx => idx !== -1);
+        }
+        if (validIndices.length === 0 && card.options.length > 0) {
+            validIndices = [0];
+        }
+        card.correctOptionIndices = validIndices;
+        card.answer = String(
+            rawCard.answer && String(rawCard.answer).trim()
+                ? rawCard.answer
+                : validIndices.map(i => card.options[i]).filter(Boolean).join('; ')
+        );
     } else if (type === 'open_double') {
         card.answers = Array.isArray(rawCard.answers)
             ? rawCard.answers.map(a => String(a ?? '')).slice(0, 6)
@@ -913,6 +980,7 @@ export function parseStructuredTxtCards(rawText, { onFlowchartLine = null, inclu
         const flowchartMatch = line.match(/^[([]\s*(?:flowchart|fluxograma|flow)\s*[\])]:?\s*(.*)$/i);
         const openDoubleMatch = line.match(/^[([]\s*(?:open[_-]?double|duplo|double)\s*[\])]:?\s*(.*)$/i);
         const fillMatch = line.match(/^[([]\s*(?:fill|preencher|lacunas?|cloze)\s*[\])]:?\s*(.*)$/i);
+        const selectAllMatch = line.match(/^[([]\s*(?:select[_-]?all|marcar[_-]?todas|selecione[_-]?todas)\s*[\])]:?\s*(.*)$/i);
         const mcMatch = line.match(/^[([]\s*(?:multiple[_-]?choice|multipla[_-]?escolha|mc)\s*[\])]:?\s*(.*)$/i);
         const ankiMatch = line.match(/^[([]\s*(?:anki[_-]?like|anki)\s*[\])]:?\s*(.*)$/i);
         const openMatch = line.match(/^[([]\s*(?:open|tradicional|aberta?)\s*[\])]:?\s*(.*)$/i);
@@ -960,6 +1028,27 @@ export function parseStructuredTxtCards(rawText, { onFlowchartLine = null, inclu
                         card.answer2 = a2 || '';
                         parsedCards.push(card);
                     }
+                }
+            }
+        } else if (selectAllMatch) {
+            const content = selectAllMatch[1].trim();
+            const idx = content.indexOf(':');
+            if (idx !== -1) {
+                const correctList = content.substring(0, idx).split(';').map(s => s.trim()).filter(Boolean);
+                const desc = content.substring(idx + 1).trim();
+                if (correctList.length > 0 && desc) {
+                    const options = [...correctList];
+                    while (options.length < Math.max(4, correctList.length + 1)) {
+                        options.push(`Opção ${options.length + 1}`);
+                    }
+                    const correctOptionIndices = correctList.map((_, i) => i);
+                    parsedCards.push(normalizeCard({
+                        type: 'select_all',
+                        description: desc,
+                        answer: correctList.join('; '),
+                        options,
+                        correctOptionIndices
+                    }, { index: parsedCards.length }));
                 }
             }
         } else if (mcMatch) {

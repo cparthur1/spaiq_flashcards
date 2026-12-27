@@ -1,4 +1,6 @@
 import { sanitizeChatHistory, renderMathAndMarkdown, stripHtml, escapeHtml, sanitizeImageUrl, compressImageFile, generateSecureId, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openModalWithMotion, closeModalWithMotion } from './utils.js';
+import { mountChartsInContainer, openChartBuilderDialog } from './chart-renderer.js';
+import { isVideoFile, processVideoForGemini, VIDEO_EXTENSIONS } from './video-processor.js';
 import { initExploreModal, openProModal, openExtraDeckModal, isUserPro, getUserProStatus, refreshUserProStatus } from './explore-modal.js';
 import { onAuthChange, getCurrentUserToken } from './firebase-client.js';
 import { BACKEND_URL } from './backend-api.js';
@@ -493,9 +495,9 @@ let lastFailedLocalCards = null;
 const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB
 const FILES_DEFAULT_SVG = '<div class="w-10 h-10 rounded-xl bg-purple-100/80 text-purple-600 flex items-center justify-center group-hover:scale-105 transition-transform"><span class="material-symbols-rounded text-2xl select-none">upload_file</span></div>';
 
-const systemInstruction = "Sua função é gerenciar um baralho de flashcards para um estudante universitário no Spaiq. Você pode adicionar, editar ou remover cards usando as ferramentas fornecidas. TODOS os modos suportados pela plataforma: 'open' (conceito aberto), 'open_double' (dupla resposta), 'multiple_choice' (múltipla escolha com 2 a 6 opções), 'fill' (preencher lacunas marcadas por '_' em frases, listas ou tabelas Markdown), 'anki' (conceito/pergunta e explicação detalhada para repetição espaçada, com opção de resposta por voz via 'defaultResponse': 'voice' quando solicitado), 'flowchart' (fluxograma interativo com etapas embaralhadas para interligar em ordem linear ou ramificada/convergente e lacunas opcionais {termo}/'_' em cada etapa — excelente para cascatas e fisiopatologias), e 'divisor' (separador/título de seção).\n\n" +
+const systemInstruction = "Sua função é gerenciar um baralho de flashcards para um estudante universitário no Spaiq. Você pode adicionar, editar ou remover cards usando as ferramentas fornecidas. TODOS os modos suportados pela plataforma: 'open' (conceito aberto), 'open_double' (dupla resposta), 'multiple_choice' (múltipla escolha com 2 a 6 opções, 1 correta), 'select_all' (selecione todas as respostas aplicáveis, com 3 a 8 opções e array 'correctOptionIndices' indicando todas as opções corretas), 'fill' (preencher lacunas marcadas por '_' em frases, listas ou tabelas Markdown), 'anki' (conceito/pergunta e explicação detalhada para repetição espaçada, com opção de resposta por voz via 'defaultResponse': 'voice' quando solicitado), 'flowchart' (fluxograma interativo com etapas embaralhadas para interligar em ordem linear ou ramificada/convergente e lacunas opcionais {termo}/'_' em cada etapa — excelente para cascatas e fisiopatologias), e 'divisor' (separador/título de seção).\n\n" +
     "REGRAS MANDATÓRIAS DE RESPOSTA E FORMATAÇÃO:\n" +
-    "1. PERGUNTAS E ENUNCIADOS ('description'): As perguntas de TODOS os tipos de cartões — inclusive cartões de resposta escrita ('open', 'open_double', 'fill' e etapas de 'flowchart') — PODEM e DEVEM conter elementos Markdown ricos (**negrito**, *itálico*, listas, citações >, blocos de código `, tabelas Markdown GFM | A | B |) e fórmulas LaTeX ($...$ e $$...$$) livremente para destacar termos essenciais e organizar o raciocínio.\n" +
+    "1. PERGUNTAS E ENUNCIADOS ('description'): As perguntas de TODOS os tipos de cartões — inclusive cartões de resposta escrita ('open', 'open_double', 'fill' e etapas de 'flowchart') — PODEM e DEVEM conter elementos Markdown ricos (**negrito**, *itálico*, listas, citações >, blocos de código `, tabelas Markdown GFM | A | B |), fórmulas LaTeX ($...$ e $$...$$) e gráficos Chart.js em bloco cercado ```chart\\n{ ...json válido do Chart.js v4... }\\n``` (também permitidos no verso de cards 'anki') livremente para destacar termos essenciais e organizar o raciocínio.\n" +
     "2. RESPOSTAS DIGITADAS NA GAMEPLAY ('open', 'open_double', lacunas de 'fill' e 'blanks' de 'flowchart'): A ÚNICA coisa que NÃO pode conter Markdown é a resposta que o estudante precisa digitar na gameplay. Os campos 'answer', 'answer2', itens de 'answers' e itens de 'blanks' DEVEM ser estritamente TEXTO PURO (sem negrito **, sem itálico *, sem crases ` de código). Sinônimos aceitáveis podem ser separados por '/'.\n" +
     "3. FÓRMULAS NUNCA DEVEM SER RESPOSTAS DIGITADAS: Fórmulas matemáticas, químicas ou expressões em LaTeX ($...$, $$...$$, frações, potências, etc.) JAMAIS devem ser respostas digitadas nos tipos 'open', 'open_double', 'fill' ou lacunas de 'flowchart'. Se o conteúdo for sobre uma fórmula ou equação, crie OBRIGATORIAMENTE um card do tipo 'anki' (frente com o conceito e verso com a fórmula em LaTeX) ou 'multiple_choice' (onde o estudante seleciona a alternativa).\n" +
     "4. LIBERDADE TOTAL DE MARKDOWN EM 'ANKI' E 'MULTIPLE_CHOICE': Os tipos 'anki' (frente e verso) e 'multiple_choice' (enunciado, opções e resposta) podem e devem usar Markdown rico (tabelas comparativas, listas, blocos de código, negrito) e fórmulas LaTeX ($...$ e $$...$$) livremente.\n" +
@@ -517,6 +519,7 @@ RECURSOS DISPONÍVEIS DENTRO DOS CARDS (USE ATIVAMENTE QUANDO AGREGAR VALOR):
 • MARKDOWN RICO (GFM): Tabelas Markdown ("| Col A | Col B |"), listas com marcadores ou numeradas, títulos curtos ("###"), citações (">"), **negrito**, *itálico* e blocos de código ("\`código\`" ou cercas "\`\`\`").
   - DICA PEDAGÓGICA: Sempre que houver comparações (ex: diagnósticos diferenciais, classes farmacológicas, critérios diagnósticos, complexidades de algoritmos, comparações legais), USE TABELAS MARKDOWN! Você pode colocar tabelas tanto no verso de cards "anki", quanto no enunciado de cards "open"/"multiple_choice", e até criar **tabelas com lacunas "_"** no modo "fill"!
 • FÓRMULAS LATEX / KATEX: Inline "$fórmula$" e em bloco "$$fórmula$$".
+• GRÁFICOS INTERATIVOS (Chart.js): Sempre que o material envolver curvas fisiológicas, gráficos de barras/linhas/pizza, distribuição de dados ou tendências quantitativas, você PODE incluir um bloco cercado \`\`\`chart\\n{ "type": "line", "data": { "labels": [...], "datasets": [{ "label": "...", "data": [...] }] } }\\n\`\`\` diretamente na pergunta ("description") ou no verso de um card "anki" ("answer"). Use estritamente JSON válido (sem funções JS).
 • SINÔNIMOS ACEITOS: Em respostas digitadas ("open", "open_double", "fill" e lacunas de "flowchart"), você pode indicar múltiplos sinônimos aceitos separados por "/" (ex: "IECA / inibidor da ECA").
 
 REGRAS MANDATÓRIAS DE RESPOSTA E FORMATAÇÃO:
@@ -553,6 +556,12 @@ DISTRIBUIÇÃO E REGRAS POR TIPO DE CARTÃO (ESCOLHA O MODO IDEAL PARA CADA CONT
   • Enunciado ("description"): Questão bem contextualizada, cenário clínico/aplicado, problema técnico ou pergunta conceitual (pode conter tabelas e listas).
   • Resposta ("answer"): A alternativa correta exata. Pode conter Markdown e fórmulas LaTeX ($...$).
   • Opções ("options"): Array com 4 alternativas plausíveis (1 correta e 3 distratores inteligentes). A resposta correta DEVE estar contida obrigatoriamente neste array. Todas as alternativas devem ter aproximadamente o mesmo número de letras, para que a resposta correta não fique destacada como a maior.
+- "select_all":
+  • QUANDO USAR: Ideal para questões de critérios diagnósticos, múltiplos fatores de risco, indicações/contraindicações, propriedades múltiplas ou afirmações verdadeiras onde o estudante deve selecionar TODAS as respostas aplicáveis!
+  • Enunciado ("description"): Pergunta clara pedindo para selecionar todas as opções aplicáveis (pode conter Markdown, LaTeX e gráficos \`\`\`chart).
+  • Opções ("options"): Array com 4 a 6 alternativas plausíveis (2 ou mais corretas + distratores inteligentes).
+  • Índices corretos ("correctOptionIndices"): Array de números inteiros (base 0) indicando TODAS as posições corretas em "options" (ex: [0, 2, 3]).
+  • Resposta ("answer"): Texto das opções corretas separadas por "; ".
 - "anki":
   • Frente ("description"): Conceito, processo, dedução ou pergunta sobre fórmula a ser compreendida e memorizada. Suporta Markdown e fórmulas LaTeX ($...$).
   • Verso ("answer"): Explicação aprofundada, completa e estruturada para repetição espaçada. Utilize Markdown rico (tópicos, **negrito**, **tabelas comparativas**, blocos de código quando técnico) e fórmulas LaTeX/KaTeX ($...$ ou $$...$$). Prefira organizar em tópicos e utilize linguagem clara estilo ASD-STE100 adaptada ao idioma.
@@ -607,9 +616,24 @@ EXEMPLOS DE ESTRUTURA (FEW-SHOT):
     "subject": "Fisiologia Respiratória"
   },
   {
+    "type": "select_all",
+    "description": "Quais das seguintes alterações fisiológicas promovem o desvio da curva de dissociação da oxi-hemoglobina para a direita (reduzindo a afinidade da Hb pelo $O_2$)? Selecione todas as aplicáveis.",
+    "options": [
+      "Aumento da concentração de $H^+$ (acidose)",
+      "Aumento da temperatura corpórea",
+      "Queda nos níveis intraeritrocitários de 2,3-DPG",
+      "Aumento da $P_{CO_2}$ (hipercapnia)",
+      "Alcalose respiratória aguda"
+    ],
+    "correctOptionIndices": [0, 1, 3],
+    "answer": "Aumento da concentração de $H^+$ (acidose); Aumento da temperatura corpórea; Aumento da $P_{CO_2}$ (hipercapnia)",
+    "topic": "Transporte de Gases",
+    "subject": "Fisiologia Respiratória"
+  },
+  {
     "type": "anki",
-    "description": "Qual é a base biofísica do potencial de equilíbrio de um íon e sua comparação resumida entre $K^+$ e $Na^+$?",
-    "answer": "O potencial de equilíbrio é a diferença de potencial elétrico transmembrana que contrabalança o gradiente de concentração.\\n\\n### Equação de Nernst:\\n$$E_{ion} = \\\\frac{RT}{zF} \\\\ln\\\\left(\\\\frac{[ion]_{ext}}{[ion]_{int}}\\\\right)$$\\n\\n| Íon | Predomínio | $E_{ion}$ típico ($37^\\\\circ\\\\text{C}$) |\\n|---|---|---|\\n| $K^+$ | Intracelular | $\\\\approx -90\\\\text{ mV}$ |\\n| $Na^+$ | Extracelular | $\\\\approx +60\\\\text{ mV}$ |",
+    "description": "Qual é a base biofísica do potencial de equilíbrio de um íon e como se comporta a curva de saturação da hemoglobina ($SatO_2$ vs $PaO_2$)?",
+    "answer": "O potencial de equilíbrio é a diferença de potencial elétrico transmembrana que contrabalança o gradiente de concentração.\\n\\n### Equação de Nernst:\\n$$E_{ion} = \\\\frac{RT}{zF} \\\\ln\\\\left(\\\\frac{[ion]_{ext}}{[ion]_{int}}\\\\right)$$\\n\\n| Íon | Predomínio | $E_{ion}$ típico ($37^\\\\circ\\\\text{C}$) |\\n|---|---|---|\\n| $K^+$ | Intracelular | $\\\\approx -90\\\\text{ mV}$ |\\n| $Na^+$ | Extracelular | $\\\\approx +60\\\\text{ mV}$ |\\n\\n\`\`\`chart\\n{\\n  \\"type\\": \\"line\\",\\n  \\"data\\": {\\n    \\"labels\\": [\\"0\\", \\"20\\", \\"40\\", \\"60\\", \\"80\\", \\"100\\"],\\n    \\"datasets\\": [{\\"label\\": \\"SatO2 (%)\\", \\"data\\": [0, 35, 75, 90, 96, 98]}]\\n  },\\n  \\"options\\": {\\"plugins\\": {\\"title\\": {\\"display\\": true, \\"text\\": \\"Curva de Dissociação da Hemoglobina\\"}}} \\n}\\n\`\`\`",
     "topic": "Potenciais de Membrana",
     "subject": "Biofísica Celular"
   },
@@ -658,12 +682,13 @@ const deckTools = [
                 parameters: {
                     type: "OBJECT",
                     properties: {
-                        type: { type: "STRING", enum: ["open", "open_double", "multiple_choice", "anki", "divisor", "fill", "flowchart"], description: "Tipo do card: 'open', 'open_double', 'multiple_choice', 'anki', 'divisor', 'fill' (preencher lacunas '_') ou 'flowchart' (fluxograma de etapas ordenadas/ramificadas)" },
-                        description: { type: "STRING", description: "Pergunta, conceito, título do fluxograma, texto do divisor ou frase com lacunas '_' (para tipo 'fill'). As perguntas de TODOS os tipos de cartões (incluindo 'open', 'open_double', 'fill', 'anki', 'flowchart') podem e devem usar Markdown (**negrito**, *itálico*, listas, tabelas | A | B |) e fórmulas LaTeX ($...$ ou $$...$$)." },
-                        answer: { type: "STRING", description: "Resposta principal, explicação detalhada ou respostas das lacunas separadas por ';' (tipo 'fill'). REGRA: Para respostas digitadas ('open', 'open_double', 'fill', lacunas de 'flowchart'), use estritamente texto puro SEM Markdown (sem **, *, `) e NUNCA use fórmulas matemáticas/LaTeX como resposta digitada. Fórmulas e Markdown rico (tabelas, listas, etc.) são permitidos para 'anki' e 'multiple_choice'." },
+                        type: { type: "STRING", enum: ["open", "open_double", "multiple_choice", "select_all", "anki", "divisor", "fill", "flowchart"], description: "Tipo do card: 'open', 'open_double', 'multiple_choice', 'select_all' (marcar todas as corretas), 'anki', 'divisor', 'fill' (preencher lacunas '_') ou 'flowchart' (fluxograma de etapas ordenadas/ramificadas)" },
+                        description: { type: "STRING", description: "Pergunta, conceito, título do fluxograma, texto do divisor ou frase com lacunas '_' (para tipo 'fill'). As perguntas de TODOS os tipos de cartões (incluindo 'open', 'open_double', 'fill', 'anki', 'flowchart') podem e devem usar Markdown (**negrito**, *itálico*, listas, tabelas | A | B |), fórmulas LaTeX ($...$ ou $$...$$) e gráficos Chart.js em bloco ```chart." },
+                        answer: { type: "STRING", description: "Resposta principal, explicação detalhada ou respostas das lacunas separadas por ';' (tipo 'fill'). REGRA: Para respostas digitadas ('open', 'open_double', 'fill', lacunas de 'flowchart'), use estritamente texto puro SEM Markdown (sem **, *, `) e NUNCA use fórmulas matemáticas/LaTeX como resposta digitada. Fórmulas, gráficos ```chart e Markdown rico são permitidos para 'anki', 'multiple_choice' e 'select_all'." },
                         answer2: { type: "STRING", description: "Resposta secundária (apenas para open_double). Estritamente texto puro, sem Markdown e sem fórmulas." },
                         answers: { type: "ARRAY", items: { type: "STRING" }, description: "Lista ordenada de respostas para preencher as lacunas '_' no tipo 'fill'. Use estritamente texto puro sem Markdown e sem fórmulas." },
-                        options: { type: "ARRAY", items: { type: "STRING" }, description: "Opções (apenas para multiple_choice). Suporta Markdown e fórmulas LaTeX." },
+                        options: { type: "ARRAY", items: { type: "STRING" }, description: "Opções (para multiple_choice e select_all). Suporta Markdown e fórmulas LaTeX." },
+                        correctOptionIndices: { type: "ARRAY", items: { type: "NUMBER" }, description: "Índices (base 0) das opções corretas (apenas para select_all)." },
                         nodes: {
                             type: "ARRAY",
                             description: "Etapas do fluxograma (apenas para type 'flowchart', 2 a 8 etapas). Suporta sequência linear, ramificações e convergências, com lacunas opcionais {termo}.",
@@ -694,12 +719,13 @@ const deckTools = [
                     type: "OBJECT",
                     properties: {
                         index: { type: "NUMBER", description: "O índice (começando em 0) do card a ser editado." },
-                        type: { type: "STRING", enum: ["open", "open_double", "multiple_choice", "anki", "divisor", "fill", "flowchart"] },
-                        description: { type: "STRING", description: "Pergunta, conceito, título do fluxograma, texto do divisor ou frase com lacunas '_' (para tipo 'fill'). Suporta e incentiva Markdown (incluindo tabelas) e fórmulas LaTeX para todos os tipos de card." },
+                        type: { type: "STRING", enum: ["open", "open_double", "multiple_choice", "select_all", "anki", "divisor", "fill", "flowchart"] },
+                        description: { type: "STRING", description: "Pergunta, conceito, título do fluxograma, texto do divisor ou frase com lacunas '_' (para tipo 'fill'). Suporta e incentiva Markdown (incluindo tabelas), fórmulas LaTeX e gráficos ```chart para todos os tipos de card." },
                         answer: { type: "STRING", description: "Resposta, explicação detalhada ou respostas das lacunas separadas por ';' (tipo 'fill'). REGRA: Para respostas digitadas ('open', 'open_double', 'fill'), use estritamente texto puro SEM Markdown e SEM fórmulas." },
                         answer2: { type: "STRING", description: "Resposta secundária (apenas para open_double). Estritamente texto puro, sem Markdown e sem fórmulas." },
                         answers: { type: "ARRAY", items: { type: "STRING" }, description: "Lista ordenada de respostas das lacunas (tipo 'fill'). Use estritamente texto puro sem Markdown e sem fórmulas." },
                         options: { type: "ARRAY", items: { type: "STRING" } },
+                        correctOptionIndices: { type: "ARRAY", items: { type: "NUMBER" } },
                         nodes: {
                             type: "ARRAY",
                             description: "Etapas do fluxograma (apenas para type 'flowchart').",
@@ -760,12 +786,13 @@ const deckTools = [
                             items: {
                                 type: "OBJECT",
                                 properties: {
-                                    type: { type: "STRING", enum: ["open", "open_double", "multiple_choice", "anki", "divisor", "fill", "flowchart"] },
-                                    description: { type: "STRING", description: "Pergunta, conceito, título do fluxograma, texto do divisor ou frase com lacunas '_' (tipo 'fill'). Suporta e incentiva Markdown (inclusive tabelas) e fórmulas LaTeX para todos os tipos de card." },
+                                    type: { type: "STRING", enum: ["open", "open_double", "multiple_choice", "select_all", "anki", "divisor", "fill", "flowchart"] },
+                                    description: { type: "STRING", description: "Pergunta, conceito, título do fluxograma, texto do divisor ou frase com lacunas '_' (tipo 'fill'). Suporta e incentiva Markdown (inclusive tabelas), fórmulas LaTeX e gráficos ```chart para todos os tipos de card." },
                                     answer: { type: "STRING", description: "Resposta principal, explicação detalhada ou respostas das lacunas separadas por ';' (tipo 'fill'). REGRA: Para respostas digitadas ('open', 'open_double', 'fill'), use estritamente texto puro SEM Markdown e SEM fórmulas." },
                                     answer2: { type: "STRING", description: "Resposta secundária (apenas para open_double). Estritamente texto puro, sem Markdown e sem fórmulas." },
                                     answers: { type: "ARRAY", items: { type: "STRING" }, description: "Lista ordenada de respostas das lacunas (tipo 'fill'). Use estritamente texto puro sem Markdown e sem fórmulas." },
                                     options: { type: "ARRAY", items: { type: "STRING" } },
+                                    correctOptionIndices: { type: "ARRAY", items: { type: "NUMBER" } },
                                     nodes: {
                                         type: "ARRAY",
                                         description: "Etapas do fluxograma (apenas para type 'flowchart').",
@@ -907,6 +934,7 @@ function getFileMaterialIcon(ext) {
     if (ext === 'pdf') return 'picture_as_pdf';
     if (ext === 'ppt' || ext === 'pptx') return 'slideshow';
     if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'heic'].includes(ext)) return 'image';
+    if (VIDEO_EXTENSIONS.has(ext)) return 'videocam';
     return 'description';
 }
 
@@ -1192,6 +1220,8 @@ function normalizeCard(raw) {
         type = 'image_arrows';
     } else if (type === 'multiple_choice' || type === 'multipla_escolha' || type === 'mc') {
         type = 'multiple_choice';
+    } else if (type === 'select_all' || type === 'select-all' || type === 'selectall' || type === 'marcar_todas' || type === 'selecione_todas') {
+        type = 'select_all';
     } else if (type === 'open_double' || type === 'duplo' || type === 'double') {
         type = 'open_double';
     } else if (type === 'fill' || type === 'fill_in_the_blank' || type === 'fill_blanks' || type === 'cloze' || type === 'preencher' || type === 'lacuna' || type === 'lacunas') {
@@ -1304,6 +1334,20 @@ function normalizeCard(raw) {
         if (options.length < 2) return null;
         if (!answer) answer = options[0];
         else if (!options.includes(answer)) options.unshift(answer);
+    } else if (type === 'select_all') {
+        if (options.length < 2) return null;
+        let correctIndices = [];
+        const rawIndices = Array.isArray(raw.correctOptionIndices) ? raw.correctOptionIndices : (Array.isArray(raw.correctIndices) ? raw.correctIndices : null);
+        if (rawIndices) {
+            correctIndices = [...new Set(rawIndices.map(v => Number(v)).filter(idx => Number.isInteger(idx) && idx >= 0 && idx < options.length))].sort((a, b) => a - b);
+        }
+        if (correctIndices.length === 0 && answer) {
+            const parts = new Set(answer.split(';').map(s => s.trim().toLowerCase()).filter(Boolean));
+            correctIndices = options.map((opt, idx) => parts.has(opt.trim().toLowerCase()) ? idx : -1).filter(idx => idx !== -1);
+        }
+        if (correctIndices.length === 0) correctIndices = [0];
+        raw._normalizedCorrectIndices = correctIndices;
+        if (!answer) answer = correctIndices.map(i => options[i]).filter(Boolean).join('; ');
     } else if (type === 'open_double') {
         if (!answer && !answer2) return null;
     } else if (type === 'fill') {
@@ -1327,6 +1371,10 @@ function normalizeCard(raw) {
     }
     if (type === 'multiple_choice') {
         card.options = options;
+    }
+    if (type === 'select_all') {
+        card.options = options;
+        card.correctOptionIndices = Array.isArray(raw._normalizedCorrectIndices) ? raw._normalizedCorrectIndices : [0];
     }
     if (type === 'anki' && raw.defaultResponse === 'voice') {
         card.defaultResponse = 'voice';
@@ -2974,7 +3022,8 @@ Utilize estrategicamente TODOS os tipos e recursos de cards do Spaiq conforme o 
 - "open" e "open_double" para conceitos diretos e pares comparativos;
 - "fill" para textos e TABELAS MARKDOWN comparativas com lacunas "_";
 - "multiple_choice" para cenários clínicos/aplicados e fórmulas (usando Markdown e LaTeX);
-- "anki" para explicações profundas, tabelas comparativas em Markdown e equações em LaTeX ($...$ / $$...$$);
+- "select_all" para questões com múltiplas respostas corretas aplicáveis (critérios, propriedades, fatores de risco, etc.);
+- "anki" para explicações profundas, tabelas comparativas em Markdown, equações em LaTeX ($...$ / $$...$$) e gráficos Chart.js em bloco \`\`\`chart (também permitidos nos enunciados de qualquer card quando houver curvas ou dados quantitativos);
 - "flowchart" OBRIGATORIAMENTE para cascatas, vias metabólicas/fisiológicas, fisiopatologias e processos em etapas (lineares ou com ramificações/convergências, com lacunas opcionais {termo} dentro das etapas).
 Gere aproximadamente 100 flashcards completos e aprofundados cobrindo todo o material enviado (se necessário para cobrir todo o conteúdo essencial, pode ultrapassar esse valor).
 Atribua obrigatoriamente a matéria de alto nível ('subject') e o assunto específico agrupador ('topic') em cada flashcard para indexação taxonômica.
@@ -2996,13 +3045,44 @@ Retorne EXCLUSIVAMENTE o array JSON ([]) contendo os flashcards estruturados con
             userTaskPrompt += `\n\n${targetLanguagePrompt}`;
         }
 
+        const token = await getCurrentUserToken().catch(() => null);
+        const isTrial = !isUserPro() && !hasUsedFreeAiDeck();
+        const availableExtra = getAvailableExtraGenerations();
+
+        if (isTrial) {
+            window.currentDeckIsFreeAiTrial = true;
+        } else if (!isUserPro() && hasUsedFreeAiDeck() && availableExtra <= 0) {
+            openExtraDeckModal();
+            return;
+        }
+
+        const reqHeaders = { 'Content-Type': 'application/json' };
+        let guestTurnstileToken = '';
+        if (token) {
+            reqHeaders['Authorization'] = `Bearer ${token}`;
+        } else {
+            guestTurnstileToken = await resolveGuestTurnstileToken();
+            if (guestTurnstileToken) {
+                reqHeaders['X-Turnstile-Token'] = guestTurnstileToken;
+            }
+        }
+
         const parts = [{ text: userTaskPrompt }];
 
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
             updateGeneratingStatus(t('processing_file_progress', { current: i + 1, total: files.length, name: file.name }));
             const ext = getFileExtension(file.name);
-            if (ext === 'pptx') {
+            if (isVideoFile(file)) {
+                const videoParts = await processVideoForGemini(file, {
+                    backendUrl: BACKEND_URL,
+                    authToken: token,
+                    turnstileToken: guestTurnstileToken,
+                    onStatus: (msg) => updateGeneratingStatus(msg)
+                });
+                parts.push(...videoParts);
+                continue;
+            } else if (ext === 'pptx') {
                 const pptxText = await extractTextFromPPTX(file);
                 if (pptxText) {
                     parts.push({ text: pptxText });
@@ -3036,28 +3116,6 @@ Retorne EXCLUSIVAMENTE o array JSON ([]) contendo os flashcards estruturados con
         updateGeneratingStatus(t('connecting_gemini_generating'));
 
         const seenSignatures = new Set();
-
-        const token = await getCurrentUserToken().catch(() => null);
-        const isTrial = !isUserPro() && !hasUsedFreeAiDeck();
-        const availableExtra = getAvailableExtraGenerations();
-
-        if (isTrial) {
-            window.currentDeckIsFreeAiTrial = true;
-        } else if (!isUserPro() && hasUsedFreeAiDeck() && availableExtra <= 0) {
-            openExtraDeckModal();
-            return;
-        }
-
-        const reqHeaders = { 'Content-Type': 'application/json' };
-        let guestTurnstileToken = '';
-        if (token) {
-            reqHeaders['Authorization'] = `Bearer ${token}`;
-        } else {
-            guestTurnstileToken = await resolveGuestTurnstileToken();
-            if (guestTurnstileToken) {
-                reqHeaders['X-Turnstile-Token'] = guestTurnstileToken;
-            }
-        }
 
         const res = await fetch(`${BACKEND_URL}/api/ai/generate`, {
             method: 'POST',
@@ -3349,6 +3407,21 @@ async function executeAiEnhanceFromDoc(file) {
                 }
                 if (rawOpts.length >= 2) {
                     merged.options = rawOpts;
+                }
+            } else if (original.type === 'select_all') {
+                const rawOpts = Array.isArray(rawFilled.options)
+                    ? rawFilled.options.map(o => String(o || '').trim()).filter(o => o && !o.includes('[GEMINI]'))
+                    : [];
+                const expectedCorrect = String(original.answer || '').split(';').map(s => s.trim()).filter(Boolean);
+                expectedCorrect.forEach(c => {
+                    if (!rawOpts.includes(c)) rawOpts.unshift(c);
+                });
+                if (rawOpts.length >= 2) {
+                    merged.options = rawOpts;
+                    const expectedSet = new Set(expectedCorrect.map(s => s.toLowerCase()));
+                    merged.correctOptionIndices = rawOpts
+                        .map((o, i) => expectedSet.has(o.toLowerCase()) ? i : -1)
+                        .filter(i => i !== -1);
                 }
             } else if (original.type === 'fill') {
                 const filledAnswers = Array.isArray(rawFilled.answers)
@@ -4066,7 +4139,7 @@ creatorCardType.addEventListener('change', () => {
     creatorGroupOpenDouble.classList.toggle('hidden', tVal !== 'open_double');
     if (creatorGroupFill) creatorGroupFill.classList.toggle('hidden', tVal !== 'fill');
     creatorGroupAnki.classList.toggle('hidden', tVal !== 'anki');
-    creatorGroupMc.classList.toggle('hidden', tVal !== 'multiple_choice');
+    creatorGroupMc.classList.toggle('hidden', tVal !== 'multiple_choice' && tVal !== 'select_all');
     if (creatorGroupImageArrows) creatorGroupImageArrows.classList.toggle('hidden', tVal !== 'image_arrows');
     if (creatorGroupFlowchart) creatorGroupFlowchart.classList.toggle('hidden', tVal !== 'flowchart');
 
@@ -4095,8 +4168,12 @@ creatorCardType.addEventListener('change', () => {
         creatorQuestion.placeholder = t('question_placeholder');
     }
 
-    if (tVal === 'multiple_choice' && creatorMcOptionsList.children.length === 0) {
-        renderCreatorMcOptions(["", "", "", ""], 0);
+    if (tVal === 'multiple_choice') {
+        const existingVals = Array.from(document.querySelectorAll('.creator-mc-opt-val')).map(inp => inp.value);
+        renderCreatorMcOptions(existingVals.length >= 2 ? existingVals : ["", "", "", ""], 0, { multiSelect: false });
+    } else if (tVal === 'select_all') {
+        const existingVals = Array.from(document.querySelectorAll('.creator-mc-opt-val')).map(inp => inp.value);
+        renderCreatorMcOptions(existingVals.length >= 2 ? existingVals : ["", "", "", ""], [0, 1], { multiSelect: true });
     }
     if (tVal === 'image_arrows') {
         renderCreatorArrowsInputs(pendingCreatorQImageArrows);
@@ -4166,20 +4243,27 @@ function focusCreatorArrowInput(idx) {
     }
 }
 
-// Creator MCQ Options (between 2 and 6 options)
-function renderCreatorMcOptions(options = ["", "", "", ""], selectedIdx = 0) {
+// Creator MCQ & Select-All Options (2 to 6 for MC, 2 to 8 for select_all)
+let creatorMcIsMultiSelect = false;
+function renderCreatorMcOptions(options = ["", "", "", ""], selectedIdxOrIndices = 0, { multiSelect = false } = {}) {
+    creatorMcIsMultiSelect = Boolean(multiSelect);
     creatorMcOptionsList.innerHTML = '';
+    const selectedSet = new Set(
+        Array.isArray(selectedIdxOrIndices) ? selectedIdxOrIndices : [selectedIdxOrIndices]
+    );
+    const maxOpts = multiSelect ? 8 : 6;
+
     options.forEach((optText, i) => {
         const row = document.createElement('div');
         row.className = "flex items-center gap-2";
 
-        const radio = document.createElement('input');
-        radio.type = 'radio';
-        radio.name = 'creator-mc-correct';
-        radio.value = String(i);
-        if (i === selectedIdx) radio.checked = true;
-        radio.className = 'w-4 h-4 text-blue-600 focus:ring-blue-500 cursor-pointer';
-        radio.title = t('mark_as_correct_option');
+        const selector = document.createElement('input');
+        selector.type = multiSelect ? 'checkbox' : 'radio';
+        selector.name = 'creator-mc-correct';
+        selector.value = String(i);
+        if (selectedSet.has(i)) selector.checked = true;
+        selector.className = 'w-4 h-4 text-blue-600 focus:ring-blue-500 cursor-pointer';
+        selector.title = t('mark_as_correct_option');
 
         const textInput = document.createElement('input');
         textInput.type = 'text';
@@ -4199,32 +4283,37 @@ function renderCreatorMcOptions(options = ["", "", "", ""], selectedIdx = 0) {
                 appAlert(t('alert_mc_min_options'), { variant: 'warning' });
                 return;
             }
+            const checkedIndices = Array.from(document.querySelectorAll('input[name="creator-mc-correct"]:checked'))
+                .map(el => parseInt(el.value, 10))
+                .filter(idx => idx !== i)
+                .map(idx => (idx > i ? idx - 1 : idx));
             currentVals.splice(i, 1);
-            let nextSelected = 0;
-            const checkedRadio = document.querySelector('input[name="creator-mc-correct"]:checked');
-            if (checkedRadio) {
-                const oldCheckedIdx = parseInt(checkedRadio.value, 10);
-                if (oldCheckedIdx === i) nextSelected = 0;
-                else if (oldCheckedIdx > i) nextSelected = oldCheckedIdx - 1;
-                else nextSelected = oldCheckedIdx;
+            if (creatorMcIsMultiSelect) {
+                renderCreatorMcOptions(currentVals, checkedIndices.length ? checkedIndices : [0], { multiSelect: true });
+            } else {
+                renderCreatorMcOptions(currentVals, checkedIndices[0] ?? 0, { multiSelect: false });
             }
-            renderCreatorMcOptions(currentVals, nextSelected);
         });
 
-        row.append(radio, textInput, removeBtn);
+        row.append(selector, textInput, removeBtn);
         creatorMcOptionsList.appendChild(row);
     });
 
-    creatorAddMcOptBtn.classList.toggle('hidden', options.length >= 6);
+    creatorAddMcOptBtn.classList.toggle('hidden', options.length >= maxOpts);
 }
 
 creatorAddMcOptBtn.addEventListener('click', () => {
     const currentVals = Array.from(document.querySelectorAll('.creator-mc-opt-val')).map(inp => inp.value);
-    if (currentVals.length >= 6) return;
-    const checkedRadio = document.querySelector('input[name="creator-mc-correct"]:checked');
-    const checkedIdx = checkedRadio ? parseInt(checkedRadio.value, 10) : 0;
+    const maxOpts = creatorMcIsMultiSelect ? 8 : 6;
+    if (currentVals.length >= maxOpts) return;
+    const checkedIndices = Array.from(document.querySelectorAll('input[name="creator-mc-correct"]:checked'))
+        .map(el => parseInt(el.value, 10));
     currentVals.push("");
-    renderCreatorMcOptions(currentVals, checkedIdx);
+    if (creatorMcIsMultiSelect) {
+        renderCreatorMcOptions(currentVals, checkedIndices, { multiSelect: true });
+    } else {
+        renderCreatorMcOptions(currentVals, checkedIndices[0] ?? 0, { multiSelect: false });
+    }
 });
 
 // Creator Image Handling
@@ -4450,6 +4539,28 @@ creatorSubmitCardBtn.addEventListener('click', async () => {
         }
         newCard.answer = correctText;
         newCard.options = options;
+    } else if (type === 'select_all') {
+        const optInputs = Array.from(document.querySelectorAll('.creator-mc-opt-val'));
+        const options = [];
+        const correctOptionIndices = [];
+        optInputs.forEach((inp, idx) => {
+            const val = inp.value.trim();
+            if (!val) return;
+            const cb = document.querySelector(`input[name="creator-mc-correct"][value="${idx}"]`);
+            if (cb && cb.checked) correctOptionIndices.push(options.length);
+            options.push(val);
+        });
+        if (options.length < 2 || options.length > 8) {
+            await appAlert(t('alert_mc_valid_range'), { variant: 'warning' });
+            return;
+        }
+        if (correctOptionIndices.length === 0) {
+            await appAlert(t('select_all_alert_min_correct'), { variant: 'warning' });
+            return;
+        }
+        newCard.options = options;
+        newCard.correctOptionIndices = correctOptionIndices;
+        newCard.answer = correctOptionIndices.map(i => options[i]).join('; ');
     } else if (type === 'image_arrows') {
         if (!pendingCreatorQImage) {
             await appAlert(t('alert_image_arrows_need_image'), { variant: 'warning' });
@@ -4543,7 +4654,9 @@ creatorSubmitCardBtn.addEventListener('click', async () => {
     } else if (type === 'flowchart') {
         creatorFlowchartEditor.setNodes([]);
     } else if (type === 'multiple_choice') {
-        renderCreatorMcOptions(["", "", "", ""], 0);
+        renderCreatorMcOptions(["", "", "", ""], 0, { multiSelect: false });
+    } else if (type === 'select_all') {
+        renderCreatorMcOptions(["", "", "", ""], [0, 1], { multiSelect: true });
     }
 
     creatorFeedback.textContent = t('card_added_success');
@@ -4553,6 +4666,20 @@ creatorSubmitCardBtn.addEventListener('click', async () => {
 
 // Initialize default creator MCQ options
 renderCreatorMcOptions(["", "", "", ""], 0);
+
+// Wire Chart.js visual builder buttons for Question & Anki Back fields
+document.getElementById('creator-q-insert-chart-btn')?.addEventListener('click', () => {
+    openChartBuilderDialog({ targetTextarea: creatorQuestion });
+});
+document.getElementById('creator-anki-insert-chart-btn')?.addEventListener('click', () => {
+    openChartBuilderDialog({ targetTextarea: creatorAnsAnki });
+});
+document.getElementById('edit-card-q-insert-chart-btn')?.addEventListener('click', () => {
+    openChartBuilderDialog({ targetTextarea: editCardDesc });
+});
+document.getElementById('edit-card-anki-insert-chart-btn')?.addEventListener('click', () => {
+    openChartBuilderDialog({ targetTextarea: editCardAnkiAnswer });
+});
 
 // --- AI FLASHCARD GENERATION ANIMATION & PROGRESS ---
 let isGeneratingCards = false;
@@ -4746,6 +4873,7 @@ function appendNewCardWithElasticCollision(cardItem) {
 
     // Recalculate dynamic border radius so first, mid, and last shapes morph seamlessly
     updateCardsBorderRadius();
+    mountChartsInContainer(cardsList);
     syncCurrentDeckToSlotAndCloud();
 
     // Smoothly scroll down so the user clearly sees the physical collision and damping unfold
@@ -4866,6 +4994,7 @@ function renderCardsList(fullReRender = false, preserveScroll = true) {
     }
 
     updateCardsBorderRadius();
+    mountChartsInContainer(cardsList);
 
     if (preserveScroll && fullReRender) {
         if (cardsList) cardsList.scrollTop = prevScrollTop;
@@ -4915,6 +5044,7 @@ function removeDeckItemInPlace(itemEl) {
     }
 
     updateCardsBorderRadius();
+    mountChartsInContainer(cardsList);
     syncCurrentDeckToSlotAndCloud();
 
     cardsList.scrollTop = prevScrollTop;
@@ -5033,6 +5163,10 @@ function createCardElement(card, index, withAnimation = true) {
     } else if (card.type === 'multiple_choice') {
         typeBadge.className += " bg-cyan-100 text-cyan-800";
         typeBadge.textContent = t('card_type_mc');
+    } else if (card.type === 'select_all') {
+        typeBadge.className += " bg-violet-100 text-violet-800 flex items-center gap-1";
+        const correctCount = Array.isArray(card.correctOptionIndices) ? card.correctOptionIndices.length : 1;
+        typeBadge.innerHTML = `<span class="material-symbols-rounded text-xs text-violet-700">checklist</span> <span>${t('card_type_select_all_short')} (${correctCount}/${(card.options || []).length})</span>`;
     } else if (card.type === 'open_double') {
         typeBadge.className += " bg-amber-100 text-amber-800";
         typeBadge.textContent = t('card_type_open_double');
@@ -5084,6 +5218,13 @@ function createCardElement(card, index, withAnimation = true) {
         const optsList = (card.options || []).map(opt => {
             const isCorrect = opt === card.answer;
             return isCorrect ? `<strong class="text-green-600">✓ ${escapeHtml(opt)}</strong>` : escapeHtml(opt);
+        }).join(' | ');
+        ansStr = `<span class="text-xs text-gray-500">${t('options_label')}: ${optsList}</span>`;
+    } else if (card.type === 'select_all') {
+        const correctSet = new Set(Array.isArray(card.correctOptionIndices) ? card.correctOptionIndices : []);
+        const optsList = (card.options || []).map((opt, idx) => {
+            const isCorrect = correctSet.has(idx);
+            return isCorrect ? `<strong class="text-green-600">☑ ${escapeHtml(opt)}</strong>` : `<span class="text-gray-400">☐ ${escapeHtml(opt)}</span>`;
         }).join(' | ');
         ansStr = `<span class="text-xs text-gray-500">${t('options_label')}: ${optsList}</span>`;
     } else if (card.type === 'anki') {
@@ -5214,12 +5355,12 @@ addCardBtn.addEventListener('click', () => {
 
 // --- INLINE EDIT MODAL (FOR ALL TYPES) ---
 function applyInlineEditTypeVisibility(cardType, card = null) {
-    editCardAns1Group.classList.toggle('hidden', cardType === 'anki' || cardType === 'multiple_choice' || cardType === 'fill' || cardType === 'image_arrows' || cardType === 'voice' || cardType === 'flowchart');
+    editCardAns1Group.classList.toggle('hidden', cardType === 'anki' || cardType === 'multiple_choice' || cardType === 'select_all' || cardType === 'fill' || cardType === 'image_arrows' || cardType === 'voice' || cardType === 'flowchart');
     editCardAns2Group.classList.toggle('hidden', cardType !== 'open_double');
     if (editCardFillGroup) editCardFillGroup.classList.toggle('hidden', cardType !== 'fill');
     editCardAnkiGroup.classList.toggle('hidden', cardType !== 'anki');
     if (editCardVoiceGroup) editCardVoiceGroup.classList.toggle('hidden', cardType !== 'voice');
-    editCardMcGroup.classList.toggle('hidden', cardType !== 'multiple_choice');
+    editCardMcGroup.classList.toggle('hidden', cardType !== 'multiple_choice' && cardType !== 'select_all');
     inlineEditAnsImageGroup.classList.toggle('hidden', cardType !== 'anki');
     if (inlineEditImageArrowsGroup) inlineEditImageArrowsGroup.classList.toggle('hidden', cardType !== 'image_arrows');
     if (editCardFlowchartGroup) editCardFlowchartGroup.classList.toggle('hidden', cardType !== 'flowchart');
@@ -5244,7 +5385,15 @@ function applyInlineEditTypeVisibility(cardType, card = null) {
         const existingOpts = card && Array.isArray(card.options) && card.options.length >= 2
             ? card.options
             : [editCardAns1.value.trim() || card?.answer || '', '', '', ''];
-        renderInlineEditMcOptions(existingOpts, card?.answer || existingOpts[0] || '');
+        renderInlineEditMcOptions(existingOpts, card?.answer || existingOpts[0] || '', { multiSelect: false });
+    } else if (cardType === 'select_all') {
+        const existingOpts = card && Array.isArray(card.options) && card.options.length >= 2
+            ? card.options
+            : [editCardAns1.value.trim() || card?.answer || '', '', '', ''];
+        renderInlineEditMcOptions(existingOpts, card?.answer || '', {
+            multiSelect: true,
+            correctIndices: card?.correctOptionIndices
+        });
     } else if (cardType === 'fill') {
         if (editCardFillAnswer) {
             const answers = card && Array.isArray(card.answers) && card.answers.length > 0
@@ -5300,19 +5449,36 @@ function openInlineEditModal(index) {
     openModalWithMotion(inlineEditModal);
 }
 
-function renderInlineEditMcOptions(options, correctAnswer) {
+let inlineEditMcIsMultiSelect = false;
+function renderInlineEditMcOptions(options, correctAnswer, { multiSelect = false, correctIndices = null } = {}) {
+    inlineEditMcIsMultiSelect = Boolean(multiSelect);
     editCardMcList.innerHTML = '';
+    const correctSet = new Set();
+    if (multiSelect) {
+        if (Array.isArray(correctIndices)) {
+            correctIndices.forEach(idx => {
+                if (Number.isInteger(idx) && idx >= 0 && idx < options.length) correctSet.add(idx);
+            });
+        } else if (typeof correctAnswer === 'string' && correctAnswer.trim()) {
+            const parts = new Set(correctAnswer.split(';').map(s => s.trim().toLowerCase()).filter(Boolean));
+            options.forEach((opt, idx) => {
+                if (parts.has(String(opt || '').trim().toLowerCase())) correctSet.add(idx);
+            });
+        }
+    }
+    const maxOpts = multiSelect ? 8 : 6;
+
     options.forEach((optText, i) => {
-        const isCorrect = optText === correctAnswer;
+        const isCorrect = multiSelect ? correctSet.has(i) : (optText === correctAnswer);
         const row = document.createElement('div');
         row.className = "flex items-center gap-2";
 
-        const radio = document.createElement('input');
-        radio.type = 'radio';
-        radio.name = 'inline-edit-mc-correct';
-        radio.value = String(i);
-        if (isCorrect) radio.checked = true;
-        radio.className = 'w-4 h-4 text-blue-600 focus:ring-blue-500 cursor-pointer';
+        const selector = document.createElement('input');
+        selector.type = multiSelect ? 'checkbox' : 'radio';
+        selector.name = 'inline-edit-mc-correct';
+        selector.value = String(i);
+        if (isCorrect) selector.checked = true;
+        selector.className = 'w-4 h-4 text-blue-600 focus:ring-blue-500 cursor-pointer';
 
         const textInput = document.createElement('input');
         textInput.type = 'text';
@@ -5330,25 +5496,36 @@ function renderInlineEditMcOptions(options, correctAnswer) {
                 appAlert(t('alert_mc_min_options'), { variant: 'warning' });
                 return;
             }
+            const checkedIndices = Array.from(document.querySelectorAll('input[name="inline-edit-mc-correct"]:checked'))
+                .map(el => parseInt(el.value, 10))
+                .filter(idx => idx !== i)
+                .map(idx => (idx > i ? idx - 1 : idx));
             currentVals.splice(i, 1);
-            renderInlineEditMcOptions(currentVals, correctAnswer);
+            renderInlineEditMcOptions(currentVals, correctAnswer, { multiSelect: inlineEditMcIsMultiSelect, correctIndices: checkedIndices });
         });
 
-        row.append(radio, textInput, removeBtn);
+        row.append(selector, textInput, removeBtn);
         editCardMcList.appendChild(row);
     });
 
-    editCardAddMcOptBtn.classList.toggle('hidden', options.length >= 6);
+    editCardAddMcOptBtn.classList.toggle('hidden', options.length >= maxOpts);
 }
 
 editCardAddMcOptBtn.addEventListener('click', () => {
     const currentVals = Array.from(document.querySelectorAll('.inline-edit-mc-opt-val')).map(inp => inp.value);
-    if (currentVals.length >= 6) return;
-    const checkedRadio = document.querySelector('input[name="inline-edit-mc-correct"]:checked');
-    const correctIdx = checkedRadio ? parseInt(checkedRadio.value, 10) : 0;
-    const curCorrect = currentVals[correctIdx] || "";
+    const maxOpts = inlineEditMcIsMultiSelect ? 8 : 6;
+    if (currentVals.length >= maxOpts) return;
     currentVals.push("");
-    renderInlineEditMcOptions(currentVals, curCorrect);
+    if (inlineEditMcIsMultiSelect) {
+        const checkedIndices = Array.from(document.querySelectorAll('input[name="inline-edit-mc-correct"]:checked'))
+            .map(el => parseInt(el.value, 10));
+        renderInlineEditMcOptions(currentVals, "", { multiSelect: true, correctIndices: checkedIndices });
+    } else {
+        const checkedRadio = document.querySelector('input[name="inline-edit-mc-correct"]:checked');
+        const correctIdx = checkedRadio ? parseInt(checkedRadio.value, 10) : 0;
+        const curCorrect = currentVals[correctIdx] || "";
+        renderInlineEditMcOptions(currentVals, curCorrect);
+    }
 });
 
 // Inline Edit Image Arrows Handlers
@@ -5554,7 +5731,8 @@ saveInlineEditBtn.addEventListener('click', (e) => {
     if (nextType !== card.type) {
         card.type = nextType;
         if (nextType !== 'open_double') delete card.answer2;
-        if (nextType !== 'multiple_choice') delete card.options;
+        if (nextType !== 'multiple_choice' && nextType !== 'select_all') delete card.options;
+        if (nextType !== 'select_all') delete card.correctOptionIndices;
         if (nextType !== 'fill') delete card.answers;
         if (nextType !== 'flowchart') delete card.nodes;
         if (nextType !== 'anki') {
@@ -5606,6 +5784,21 @@ saveInlineEditBtn.addEventListener('click', (e) => {
         const correctIdx = checkedRadio ? parseInt(checkedRadio.value) : 0;
         card.options = options;
         card.answer = optInputs[correctIdx]?.value.trim() || options[0];
+    } else if (card.type === 'select_all') {
+        const optInputs = Array.from(document.querySelectorAll('.inline-edit-mc-opt-val'));
+        const options = [];
+        const correctOptionIndices = [];
+        optInputs.forEach((inp, idx) => {
+            const val = inp.value.trim();
+            if (!val) return;
+            const cb = document.querySelector(`input[name="inline-edit-mc-correct"][value="${idx}"]`);
+            if (cb && cb.checked) correctOptionIndices.push(options.length);
+            options.push(val);
+        });
+        if (correctOptionIndices.length === 0 && options.length > 0) correctOptionIndices.push(0);
+        card.options = options;
+        card.correctOptionIndices = correctOptionIndices;
+        card.answer = correctOptionIndices.map(i => options[i]).filter(Boolean).join('; ');
     } else if (card.type === 'fill') {
         const rawAns = editCardFillAnswer ? editCardFillAnswer.value.trim() : '';
         const answers = rawAns.split(';').map(a => a.trim()).filter(Boolean);
@@ -5645,6 +5838,7 @@ saveInlineEditBtn.addEventListener('click', (e) => {
             : createCardElement(card, idx, false);
         targetCardEl.replaceWith(newCardEl);
         updateCardsBorderRadius();
+    mountChartsInContainer(cardsList);
     } else {
         renderCardsList(true);
     }

@@ -620,7 +620,7 @@ export async function callGeminiWithCoverageAudit({
                 `Instruções obrigatórias:\n` +
                 `- Gere flashcards adicionais completos e aprofundados cobrindo cada item dessa lista (buscando alcançar cerca de 100 ou mais flashcards no baralho total quando o conteúdo comportar).\n` +
                 `- NÃO repita nem reformule flashcards que você já gerou na resposta anterior.\n` +
-                `- Mantenha os mesmos padrões de qualidade, tipos ("open", "open_double", "fill", "multiple_choice", "anki", "flowchart"), taxonomia ('subject' e 'topic') e regras de formatação.\n` +
+                `- Mantenha os mesmos padrões de qualidade, tipos ("open", "open_double", "fill", "multiple_choice", "select_all", "anki", "flowchart"), taxonomia ('subject' e 'topic') e regras de formatação (incluindo gráficos \`\`\`chart quando útil).\n` +
                 `- Retorne EXCLUSIVAMENTE o array JSON ([]) apenas com os NOVOS flashcards complementares.`;
 
               if (targetLanguagePrompt && typeof targetLanguagePrompt === 'string') {
@@ -718,4 +718,100 @@ export async function callGeminiWithCoverageAudit({
       'Connection': 'keep-alive'
     }
   });
+}
+
+/**
+ * Streams a media file (e.g. video up to 100 MB) to Google AI Studio's Gemini Files API
+ * and polls until the uploaded file reaches state === 'ACTIVE'.
+ */
+export async function uploadMediaToGeminiFilesApi({
+  bodyStream,
+  mimeType,
+  displayName = 'uploaded-media',
+  contentLength = null,
+  apiKey,
+  fetchImpl = fetch
+}) {
+  if (!apiKey) {
+    throw new Error('Chave da API Gemini não configurada no servidor.');
+  }
+  const uploadBase = 'https://generativelanguage.googleapis.com/upload/v1beta/files';
+  const startHeaders = {
+    'x-goog-api-key': apiKey,
+    'X-Goog-Upload-Protocol': 'resumable',
+    'X-Goog-Upload-Command': 'start',
+    'X-Goog-Upload-Header-Content-Type': mimeType,
+    'Content-Type': 'application/json'
+  };
+  if (Number.isFinite(contentLength) && contentLength > 0) {
+    startHeaders['X-Goog-Upload-Header-Content-Length'] = String(contentLength);
+  }
+
+  const startRes = await fetchImpl(uploadBase, {
+    method: 'POST',
+    headers: startHeaders,
+    body: JSON.stringify({ file: { display_name: String(displayName).slice(0, 120) } })
+  });
+
+  if (!startRes.ok) {
+    const errText = await startRes.text().catch(() => '');
+    throw new Error(`Falha ao iniciar upload de mídia (${startRes.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const uploadUrl = startRes.headers.get('x-goog-upload-url');
+  if (!uploadUrl) {
+    throw new Error('URL de upload resumável não retornada pela API Gemini.');
+  }
+
+  const putHeaders = {
+    'X-Goog-Upload-Offset': '0',
+    'X-Goog-Upload-Command': 'upload, finalize',
+    'Content-Type': mimeType
+  };
+  if (Number.isFinite(contentLength) && contentLength > 0) {
+    putHeaders['Content-Length'] = String(contentLength);
+  }
+
+  const uploadRes = await fetchImpl(uploadUrl, {
+    method: 'POST',
+    headers: putHeaders,
+    body: bodyStream
+  });
+
+  if (!uploadRes.ok) {
+    const errText = await uploadRes.text().catch(() => '');
+    throw new Error(`Falha ao enviar arquivo de mídia (${uploadRes.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const uploadJson = await uploadRes.json().catch(() => ({}));
+  let fileInfo = uploadJson.file || uploadJson;
+  if (!fileInfo?.uri || !fileInfo?.name) {
+    throw new Error('Resposta incompleta da Gemini Files API após upload.');
+  }
+
+  // Poll until ACTIVE for videos that require server-side transcoding/indexing
+  const maxPolls = 30;
+  for (let i = 0; i < maxPolls && fileInfo.state === 'PROCESSING'; i++) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    const statusUrl = `${AI_STUDIO_API_BASE}/${fileInfo.name}`;
+    const statusRes = await fetchImpl(statusUrl, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey }
+    });
+    if (statusRes.ok) {
+      const statusData = await statusRes.json().catch(() => ({}));
+      fileInfo = statusData.file || statusData || fileInfo;
+    }
+  }
+
+  if (fileInfo.state === 'FAILED') {
+    throw new Error('O processamento do vídeo falhou na API Gemini. Tente outro formato (ex: MP4).');
+  }
+
+  return {
+    fileUri: fileInfo.uri,
+    mimeType: fileInfo.mimeType || mimeType,
+    name: fileInfo.name,
+    state: fileInfo.state || 'ACTIVE'
+  };
 }

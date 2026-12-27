@@ -9,7 +9,7 @@
  */
 
 import { verifyFirebaseIdToken, setFirebaseUserProClaim, deleteFirebaseUser, getFirebaseUserByEmail, getFirebaseUserByUid } from './google-auth.js';
-import { AI_MODELS_CONFIG, resolveModelConfig, callGemini, callGeminiDecision, callGeminiWithCoverageAudit } from './gemini.js';
+import { AI_MODELS_CONFIG, resolveModelConfig, callGemini, callGeminiDecision, callGeminiWithCoverageAudit, uploadMediaToGeminiFilesApi } from './gemini.js';
 import { getUserDocument, getUserDocumentWithMeta, updateUserDocument, deleteUserDocument, getDocument, setDocument, createDocumentOnce, deleteDeckDocument, clearUserCloudData, deleteDocument, findUserByApiKey, sha256Hex } from './firestore.js';
 import { fetchCambluClubeStatus, resolveUserEntitlement } from './camblu-clube.js';
 import {
@@ -2169,6 +2169,65 @@ export default {
         return jsonResponse({ error: 'Nenhuma assinatura ativa encontrada para reativar.' }, 400, corsHeaders);
       }
 
+      // 5b. Gemini AI - Large Media Upload Proxy (e.g. Videos > 15MB via Gemini Files API)
+      if (path === '/api/ai/upload-media' && request.method === 'POST') {
+        const authHeader = request.headers.get('Authorization') || '';
+        const projectId = env.FIREBASE_PROJECT_ID || 'flashcards-ead57';
+        if (authHeader.startsWith('Bearer ')) {
+          const token = authHeader.substring(7);
+          try {
+            await verifyFirebaseIdToken(token, projectId);
+          } catch (authErr) {
+            return jsonResponse({ error: 'unauthorized', message: authErr.message || 'Token inválido' }, 401, corsHeaders);
+          }
+        } else {
+          const turnstileToken = request.headers.get('X-Turnstile-Token') || '';
+          const clientIp = getClientIpAddress(request);
+          const turnstileCheck = await verifyTurnstileToken(env, turnstileToken, clientIp);
+          if (!turnstileCheck.ok) {
+            return jsonResponse({
+              error: turnstileCheck.error || 'turnstile_failed',
+              message: turnstileCheck.message
+            }, 403, corsHeaders);
+          }
+        }
+
+        const rawMime = (request.headers.get('Content-Type') || 'video/mp4').split(';')[0].trim().toLowerCase();
+        const isAllowedMediaMime = rawMime.startsWith('video/') || rawMime.startsWith('audio/') || rawMime.startsWith('image/') || rawMime === 'application/pdf';
+        if (!isAllowedMediaMime) {
+          return jsonResponse({ error: 'bad_request', message: 'Tipo de mídia não suportado para upload.' }, 400, corsHeaders);
+        }
+
+        const contentLength = Number(request.headers.get('Content-Length') || 0);
+        const MAX_MEDIA_UPLOAD_BYTES = 100 * 1024 * 1024;
+        if (Number.isFinite(contentLength) && contentLength > MAX_MEDIA_UPLOAD_BYTES) {
+          return jsonResponse({ error: 'payload_too_large', message: 'Arquivo excede o limite máximo de 100 MB.' }, 413, corsHeaders);
+        }
+
+        let displayName = 'uploaded-video';
+        try {
+          const encodedName = request.headers.get('X-File-Name') || '';
+          if (encodedName) displayName = decodeURIComponent(encodedName);
+        } catch (_) {}
+
+        try {
+          const uploaded = await uploadMediaToGeminiFilesApi({
+            bodyStream: request.body,
+            mimeType: rawMime,
+            displayName,
+            contentLength: Number.isFinite(contentLength) && contentLength > 0 ? contentLength : null,
+            apiKey: env?.GEMINI_API_KEY
+          });
+          return jsonResponse(uploaded, 200, corsHeaders);
+        } catch (uploadErr) {
+          console.error('[UploadMedia] Erro:', uploadErr?.message || uploadErr);
+          return jsonResponse({
+            error: 'media_upload_failed',
+            message: uploadErr?.message || 'Não foi possível enviar o vídeo para análise.'
+          }, 502, corsHeaders);
+        }
+      }
+
       // 6. Gemini AI - Deck Generation (Requires Pro & Quota Check; Free 1-Deck Trial for Non-Pro without login)
       if (path === '/api/ai/generate' && request.method === 'POST') {
         const authHeader = request.headers.get('Authorization') || '';
@@ -2375,7 +2434,14 @@ export default {
         // Proxy Gemini call (with server-side coverage audit + quota refund on failure)
         const shouldAuditCoverage = isNewDeck && Boolean(reqBody.stream) && Boolean(reqBody.enableCoverageAudit);
         const sanitizedModel = sanitizeGeminiModel(reqBody.model, 'flash');
-        const geminiClient = resolveGeminiClientConfig(env, entitlement);
+        const hasAiStudioFileData = reqBody.contents.some(turn =>
+          Array.isArray(turn?.parts) && turn.parts.some(p =>
+            typeof p?.fileData?.fileUri === 'string' && p.fileData.fileUri.includes('generativelanguage.googleapis.com')
+          )
+        );
+        const geminiClient = (hasAiStudioFileData && env?.GEMINI_API_KEY)
+          ? { apiKey: env.GEMINI_API_KEY, provider: 'aistudio' }
+          : resolveGeminiClientConfig(env, entitlement);
 
         try {
           const geminiRes = shouldAuditCoverage

@@ -173,12 +173,13 @@ function handleKeyDown(e) {
         }
     }
 
-    if (currentQuestion && currentQuestion.type === 'multiple_choice') {
+    if (currentQuestion && (currentQuestion.type === 'multiple_choice' || currentQuestion.type === 'select_all')) {
         let keyNum = parseInt(e.key);
         if (isNaN(keyNum) && e.code && e.code.startsWith('Numpad')) {
             keyNum = parseInt(e.code.replace('Numpad', ''));
         }
-        if (!isNaN(keyNum) && keyNum >= 1 && keyNum <= 6) {
+        const maxKey = currentQuestion.type === 'select_all' ? 9 : 6;
+        if (!isNaN(keyNum) && keyNum >= 1 && keyNum <= maxKey) {
             if (controllerHandlers.onSelectMcOption) {
                 const handled = controllerHandlers.onSelectMcOption(keyNum);
                 if (handled) e.preventDefault();

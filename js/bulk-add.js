@@ -6,6 +6,7 @@
  */
 
 import { renderMathAndMarkdown, escapeHtml, sanitizeImageUrl, generateSecureId, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openModalWithMotion, closeModalWithMotion, parseStructuredTxtCards } from './utils.js';
+import { mountChartsInContainer } from './chart-renderer.js';
 import { triggerHaptic } from './engine/effects.js';
 import { isPlayableCard } from './engine/scheduler.js';
 import { debouncedSyncSlotsToCloud } from './slot-manager.js';
@@ -457,6 +458,8 @@ function getTypeBadgeInfo(type) {
         return { label: t('card_type_voice') || "Voz", classes: "bg-purple-100 text-purple-800" };
     } else if (type === 'multiple_choice') {
         return { label: t('multiple_choice'), classes: "bg-cyan-100 text-cyan-800" };
+    } else if (type === 'select_all') {
+        return { label: t('card_type_select_all_short'), classes: "bg-violet-100 text-violet-800" };
     } else if (type === 'open_double') {
         return { label: t('open_double'), classes: "bg-amber-100 text-amber-800" };
     } else if (type === 'fill') {
@@ -1117,7 +1120,8 @@ function openEditModal(cardId) {
 
     if (editModalFront) editModalFront.value = card.description || '';
 
-    const isMc = type === 'multiple_choice';
+    const isMc = type === 'multiple_choice' || type === 'select_all';
+    const isSelectAll = type === 'select_all';
     const isDouble = type === 'open_double';
     const isFill = type === 'fill';
     const isStructuredReadonlyBack = type === 'flowchart' || type === 'image_arrows';
@@ -1147,20 +1151,23 @@ function openEditModal(cardId) {
     if (isMc && editModalMcList) {
         editModalMcList.innerHTML = '';
         const opts = Array.isArray(card.options) && card.options.length > 0 ? card.options : [card.answer || '', ''];
+        const correctSet = new Set(Array.isArray(card.correctOptionIndices) ? card.correctOptionIndices : []);
         opts.forEach((optText, i) => {
             const row = document.createElement('div');
             row.className = 'flex items-center gap-2';
-            const radio = document.createElement('input');
-            radio.type = 'radio';
-            radio.name = 'bulk-edit-mc-correct';
-            radio.value = String(i);
-            radio.checked = (optText === card.answer) || (i === 0 && !opts.includes(card.answer));
-            radio.className = 'w-4 h-4 accent-[#3b82f7] cursor-pointer';
+            const selector = document.createElement('input');
+            selector.type = isSelectAll ? 'checkbox' : 'radio';
+            selector.name = 'bulk-edit-mc-correct';
+            selector.value = String(i);
+            selector.checked = isSelectAll
+                ? correctSet.has(i)
+                : ((optText === card.answer) || (i === 0 && !opts.includes(card.answer)));
+            selector.className = 'w-4 h-4 accent-[#3b82f7] cursor-pointer';
             const inp = document.createElement('input');
             inp.type = 'text';
             inp.className = 'bulk-edit-mc-opt flex-1 p-2 bg-gray-50 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-[#3b82f7] focus:outline-none';
             inp.value = optText || '';
-            row.append(radio, inp);
+            row.append(selector, inp);
             editModalMcList.appendChild(row);
         });
     }
@@ -1193,6 +1200,7 @@ function handleSaveCardEdit() {
     let finalAnswer2 = undefined;
     let finalAnswersArr = undefined;
     let finalOptions = undefined;
+    let finalCorrectIndices = undefined;
 
     if (type === 'open_double') {
         finalAnswer2 = editModalBack2?.value.trim() || '';
@@ -1205,6 +1213,19 @@ function handleSaveCardEdit() {
         const checked = document.querySelector('input[name="bulk-edit-mc-correct"]:checked');
         const idx = checked ? parseInt(checked.value, 10) : 0;
         finalAnswer = optInputs[idx]?.value.trim() || finalOptions[0] || '';
+    } else if (type === 'select_all') {
+        const optInputs = Array.from(document.querySelectorAll('.bulk-edit-mc-opt'));
+        finalOptions = [];
+        finalCorrectIndices = [];
+        optInputs.forEach((inp, idx) => {
+            const val = inp.value.trim();
+            if (!val) return;
+            const cb = document.querySelector(`input[name="bulk-edit-mc-correct"][value="${idx}"]`);
+            if (cb && cb.checked) finalCorrectIndices.push(finalOptions.length);
+            finalOptions.push(val);
+        });
+        if (finalCorrectIndices.length === 0 && finalOptions.length > 0) finalCorrectIndices.push(0);
+        finalAnswer = finalCorrectIndices.map(i => finalOptions[i]).filter(Boolean).join('; ');
     } else if (type === 'flowchart' || type === 'image_arrows') {
         finalAnswer = refCard?.answer || '';
     }
@@ -1217,8 +1238,11 @@ function handleSaveCardEdit() {
         }
         if (type === 'open_double') target.answer2 = finalAnswer2;
         if (type === 'fill') target.answers = finalAnswersArr;
-        if (type === 'multiple_choice' && finalOptions && finalOptions.length >= 2) {
+        if ((type === 'multiple_choice' || type === 'select_all') && finalOptions && finalOptions.length >= 2) {
             target.options = finalOptions;
+            if (type === 'select_all' && Array.isArray(finalCorrectIndices)) {
+                target.correctOptionIndices = finalCorrectIndices;
+            }
         }
     };
 
@@ -1644,12 +1668,14 @@ function createModalCardElement(card, idx) {
     const frontEl = document.createElement('div');
     frontEl.className = "text-xs sm:text-sm text-gray-900 leading-snug card-desc-view";
     frontEl.innerHTML = `<strong class="text-gray-900 font-semibold">${t('front_label')}:</strong> <div class="text-gray-800 mt-0.5">${renderMathAndMarkdown(card.description || t('no_text_placeholder'))}</div>`;
+    mountChartsInContainer(frontEl);
     cardEl.appendChild(frontEl);
 
     // Back (Answer)
     const backEl = document.createElement('div');
     backEl.className = "text-xs sm:text-sm text-emerald-800 leading-snug border-t border-gray-100 pt-1.5 mt-0.5 card-ans-view";
     backEl.innerHTML = `<strong class="text-emerald-900 font-semibold">${t('back_label')}:</strong> <div class="text-emerald-800 mt-0.5">${renderMathAndMarkdown(card.answer || '')}</div>`;
+    mountChartsInContainer(backEl);
     cardEl.appendChild(backEl);
 
     // Image if present

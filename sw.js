@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Arthur <arthur.paludo.c@gmail.com>
  */
 
-const CACHE_NAME = 'flashcards-v15.75'; // Increment version to trigger update
+const CACHE_NAME = 'flashcards-v15.76'; // Increment version to trigger update
 
 const BASE_PATH = self.registration && self.registration.scope 
   ? new URL(self.registration.scope).pathname.replace(/\/$/, '') 
@@ -53,6 +53,8 @@ const RAW_ASSETS = [
   '/js/explore-modal.js',
   '/js/pending-generation.js',
   '/js/bulk-add.js',
+  '/js/chart-renderer.js',
+  '/js/video-processor.js',
   '/js/engine/scheduler.js',
   '/js/engine/notebook-scheduler.js',
   '/js/engine/effects.js',
