@@ -2821,7 +2821,6 @@ modal21Files.addEventListener('change', () => {
     if (newlyPicked.length === 0) return;
 
     const merged = [...modal21SelectedFiles];
-    const MAX_TOTAL_UPLOAD_BYTES = 120 * 1024 * 1024;
     for (const f of newlyPicked) {
         if (f.size > MAX_FILE_SIZE) {
             modal21Error.textContent = t('file_exceeds_100mb', { name: f.name });
@@ -2833,12 +2832,6 @@ modal21Files.addEventListener('change', () => {
 
     if (merged.length > 10) {
         modal21Error.textContent = t('file_limit_10_error');
-        return;
-    }
-
-    const totalMergedBytes = merged.reduce((sum, f) => sum + (f.size || 0), 0);
-    if (totalMergedBytes > MAX_TOTAL_UPLOAD_BYTES) {
-        modal21Error.textContent = t('file_total_size_exceeded');
         return;
     }
 
