@@ -8,7 +8,7 @@ import { auth, signInWithGoogle, signOutUser, onAuthChange } from './firebase-cl
 import { clearUserLocalSessionData } from './slot-manager.js';
 import { isLifetime, isUserPro, openProModal, refreshUserProStatus, getUserProStatus, getCambluTierLabel } from './explore-modal.js';
 import { getSubscriptionDetails, cancelSubscriptionOnly, reactivateSubscription, deleteAccountAndCancelSubscription } from './backend-api.js';
-import { escapeHtml, sanitizeImageUrl, openModalWithMotion, closeModalWithMotion, buildGoogleProChipHtml, buildGoogleProfileAvatarHtml, getAssetUrl } from './utils.js';
+import { escapeHtml, sanitizeImageUrl, sanitizeHttpUrl, openModalWithMotion, closeModalWithMotion, buildGoogleProChipHtml, buildGoogleProfileAvatarHtml, getAssetUrl } from './utils.js';
 import { t, applyTranslations, getCurrentLanguage } from './i18n.js';
 import { appAlert, appConfirm, appPrompt } from './dialogs.js';
 
@@ -302,7 +302,7 @@ async function renderAccountModalContent() {
     const extraGens = Math.max(0, Number(userStatus?.extraGenerations || 0));
     const quotaPct = Math.min(100, Math.round((monthlyUsed / monthlyLimit) * 100));
 
-    const invoiceUrl = escapeHtml(sanitizeImageUrl(subDetailsCache?.invoiceUrl || ''));
+    const invoiceUrl = escapeHtml(sanitizeHttpUrl(subDetailsCache?.invoiceUrl || ''));
     const planTitleLabel = isOneTime18m ? t('flashcards_pro_18m') : t('flashcards_pro_monthly');
     const planPriceBadge = isOneTime18m ? t('pro_18m_badge_label') : t('price_per_month');
 

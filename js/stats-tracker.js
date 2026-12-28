@@ -379,30 +379,45 @@ export function recordStatsAnswer({ card, isCorrect, rating, timeSpentSeconds, u
         ? Math.round((sess.correctCount / sess.cardsAnswered) * 100)
         : 100;
 
+const FORBIDDEN_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function toSafeRecordKey(rawKey, fallback = 'default') {
+    const key = String(rawKey || '').trim();
+    if (!key || FORBIDDEN_MAP_KEYS.has(key)) return fallback;
+    return key;
+}
+
+function getStrugglingCardKey(card, fallbackNow = Date.now()) {
+    const raw = safeTruncate(toWellFormedSafe(card?.description || `card_${fallbackNow}`), 350);
+    return toSafeRecordKey(raw, `card_${fallbackNow}`);
+}
+
     // Question type tracking
-    const typeKey = card.type === 'anki' ? 'anki'
-        : card.type === 'multiple_choice' ? 'multiple_choice'
-        : card.type === 'open_double' ? 'open_double'
-        : card.type === 'fill' ? 'fill'
-        : card.type === 'flowchart' ? 'flowchart'
-        : 'open';
+    const ALLOWED_TYPE_KEYS = new Set([
+        'open', 'open_double', 'multiple_choice', 'select_all',
+        'fill', 'flowchart', 'anki', 'image_arrows', 'voice'
+    ]);
+    const typeKey = ALLOWED_TYPE_KEYS.has(card.type) ? card.type : 'open';
 
     if (!sess.byType) {
         sess.byType = {
             open: { total: 0, correct: 0 },
             open_double: { total: 0, correct: 0 },
             multiple_choice: { total: 0, correct: 0 },
+            select_all: { total: 0, correct: 0 },
             fill: { total: 0, correct: 0 },
             flowchart: { total: 0, correct: 0 },
-            anki: { total: 0, correct: 0 }
+            anki: { total: 0, correct: 0 },
+            image_arrows: { total: 0, correct: 0 },
+            voice: { total: 0, correct: 0 }
         };
     }
-    if (!sess.byType[typeKey]) sess.byType[typeKey] = { total: 0, correct: 0 };
+    if (!Object.hasOwn(sess.byType, typeKey)) sess.byType[typeKey] = { total: 0, correct: 0 };
     sess.byType[typeKey].total++;
     if (isCorrect) sess.byType[typeKey].correct++;
 
     // Topic & Card Signature Tracking
-    const sig = getCardSignature(card);
+    const sig = toSafeRecordKey(getCardSignature(card), '');
     const cleanCardDesc = stripHtml(card.description || '');
     const cleanCardAns = stripHtml(card.answer || '');
 
@@ -410,21 +425,22 @@ export function recordStatsAnswer({ card, isCorrect, rating, timeSpentSeconds, u
     if (!cardTopic && sig) {
         try {
             const categories = getStoredAiCategories();
-            cardTopic = categories?.cardTopicsBySignature?.[sig] || "Geral";
+            const map = categories?.cardTopicsBySignature;
+            cardTopic = (map && Object.hasOwn(map, sig) ? map[sig] : null) || "Geral";
         } catch (_) {
             cardTopic = "Geral";
         }
     }
-    if (!cardTopic) cardTopic = "Geral";
+    cardTopic = toSafeRecordKey(cardTopic, "Geral");
 
     if (!sess.byTopic) sess.byTopic = {};
-    if (!sess.byTopic[cardTopic]) sess.byTopic[cardTopic] = { total: 0, correct: 0 };
+    if (!Object.hasOwn(sess.byTopic, cardTopic)) sess.byTopic[cardTopic] = { total: 0, correct: 0 };
     sess.byTopic[cardTopic].total++;
     if (isCorrect) sess.byTopic[cardTopic].correct++;
 
     if (!sess.cardAnswers) sess.cardAnswers = {};
     if (sig) {
-        if (!sess.cardAnswers[sig]) {
+        if (!Object.hasOwn(sess.cardAnswers, sig)) {
             sess.cardAnswers[sig] = {
                 answered: 1,
                 correct: isCorrect ? 1 : 0,
@@ -433,11 +449,12 @@ export function recordStatsAnswer({ card, isCorrect, rating, timeSpentSeconds, u
                 rating: rating || (isCorrect ? 'correct' : 'incorrect')
             };
         } else {
-            sess.cardAnswers[sig].answered++;
-            if (isCorrect) sess.cardAnswers[sig].correct++;
-            sess.cardAnswers[sig].isCorrect = !!isCorrect;
-            sess.cardAnswers[sig].topic = cardTopic;
-            sess.cardAnswers[sig].rating = rating || (isCorrect ? 'correct' : 'incorrect');
+            const existingAnswer = sess.cardAnswers[sig];
+            existingAnswer.answered++;
+            if (isCorrect) existingAnswer.correct++;
+            existingAnswer.isCorrect = !!isCorrect;
+            existingAnswer.topic = cardTopic;
+            existingAnswer.rating = rating || (isCorrect ? 'correct' : 'incorrect');
         }
     }
 
@@ -459,11 +476,11 @@ export function recordStatsAnswer({ card, isCorrect, rating, timeSpentSeconds, u
 
     // Struggling cards tracking
     if (!sess.strugglingCards) sess.strugglingCards = {};
-    const cardKey = safeTruncate(toWellFormedSafe(card.description || `card_${now}`), 350);
+    const cardKey = getStrugglingCardKey(card, now);
     const isIgnored = sess.ignoredStrugglingKeys && sess.ignoredStrugglingKeys.includes(cardKey);
     if (!isIgnored) {
         if (!isCorrect || rating === 'again' || rating === 'hard') {
-            if (!sess.strugglingCards[cardKey]) {
+            if (!Object.hasOwn(sess.strugglingCards, cardKey)) {
                 sess.strugglingCards[cardKey] = {
                     description: safeTruncate(toWellFormedSafe(card.description || ''), 350),
                     answer: safeTruncate(toWellFormedSafe(card.answer || ''), 350),
@@ -477,12 +494,14 @@ export function recordStatsAnswer({ card, isCorrect, rating, timeSpentSeconds, u
                     lastAttempt: now
                 };
             } else {
-                sess.strugglingCards[cardKey].incorrectCount++;
-                sess.strugglingCards[cardKey].lastRating = rating || 'incorrect';
-                sess.strugglingCards[cardKey].lastAttempt = now;
+                const entry = sess.strugglingCards[cardKey];
+                entry.incorrectCount++;
+                entry.lastRating = rating || 'incorrect';
+                entry.lastAttempt = now;
             }
-        } else if (isCorrect && sess.strugglingCards[cardKey]) {
-            sess.strugglingCards[cardKey].correctCount++;
+        } else if (isCorrect && Object.hasOwn(sess.strugglingCards, cardKey)) {
+            const entry = sess.strugglingCards[cardKey];
+            entry.correctCount++;
         }
     }
 
@@ -578,14 +597,18 @@ export function recordStatsAiCorrection({ card, explanation, currentStreak }) {
 
         // 6. Atualiza strugglingCards (remove ou decrementa)
         if (sess.strugglingCards) {
-            const cardKey = card.description || '';
-            if (sess.strugglingCards[cardKey]) {
-                const sc = sess.strugglingCards[cardKey];
+            const candidateKeys = [
+                safeTruncate(toWellFormedSafe(card.description || ''), 350),
+                card.description || ''
+            ].filter(k => k && k !== '__proto__' && k !== 'constructor' && k !== 'prototype');
+            const matchedKey = candidateKeys.find(k => Object.hasOwn(sess.strugglingCards, k));
+            if (matchedKey) {
+                const sc = sess.strugglingCards[matchedKey];
                 sc.incorrectCount = Math.max(0, (sc.incorrectCount || 1) - 1);
                 sc.correctCount = (sc.correctCount || 0) + 1;
                 sc.lastRating = 'ai_corrected';
                 if (sc.incorrectCount === 0) {
-                    delete sess.strugglingCards[cardKey];
+                    delete sess.strugglingCards[matchedKey];
                 }
             }
         }

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/cparthur1/spaiq_flashcards/security/advisories/new
+    about: Privately report security vulnerabilities without exposing them publicly.
+  - name: REST API Documentation
+    url: https://github.com/cparthur1/spaiq_flashcards/blob/main/docs/API.md
+    about: Reference documentation for the Spaiq Pro Stats REST API and Webhooks.

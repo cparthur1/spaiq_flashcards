@@ -9,7 +9,7 @@ import { getCloudSlots, saveCloudSlots } from './backend-api.js';
 import { isUserPro } from './explore-modal.js';
 import { syncSharedDeckToFirestore } from './share-manager.js';
 import { t } from './i18n.js';
-import { escapeHtml, generateSecureId, NOTEBOOK_STORAGE_KEY, encodeStoragePayload } from './utils.js';
+import { safeJsonParse, generateSecureId, NOTEBOOK_STORAGE_KEY, encodeStoragePayload } from './utils.js';
 
 const DEVICE_INSTANCE_ID = generateSecureId('dev');
 let syncTimeout = null;
@@ -66,6 +66,8 @@ let cachedCompactedStatsForCloud = null;
 const directWriteForbiddenDocs = new Set();
 let backendSyncCooldownUntil = 0;
 let cloudHydratedForUid = null;
+let cloudHydrationInFlightUid = null;
+let cloudHydrationPromise = null;
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
@@ -488,12 +490,10 @@ export function deleteSlot(slotIndex) {
         localStorage.removeItem(ACTIVE_MODE_KEY);
       }
     } else if (isExam) {
-      try {
-        const savedExam = JSON.parse(localStorage.getItem('flashcardsExam') || '{}');
-        if (savedExam?.deckId === targetDeckId) {
-          localStorage.removeItem('flashcardsExam');
-        }
-      } catch (e) {}
+      const savedExam = safeJsonParse(localStorage.getItem('flashcardsExam'), {});
+      if (savedExam?.deckId === targetDeckId) {
+        localStorage.removeItem('flashcardsExam');
+      }
     }
 
     saveLocalSlots(slots);
@@ -544,16 +544,16 @@ export function promptSlotSelectionForReplacement({
       existingModal.remove();
     }
 
-    const safeNewTitle = escapeHtml(newDeckTitle || t('deck_default_title'));
-    let titleText = escapeHtml(t('slot_limit_modal_title'));
-    let descText = escapeHtml(t('slot_limit_share_desc', { title: safeNewTitle }));
+    const rawNewTitle = String(newDeckTitle || t('deck_default_title'));
+    let titleText = t('slot_limit_modal_title');
+    let descText = t('slot_limit_share_desc', { title: rawNewTitle });
 
     if (action === 'import') {
-      titleText = escapeHtml(t('slot_limit_import_title'));
-      descText = escapeHtml(t('slot_limit_import_desc', { title: safeNewTitle }));
+      titleText = t('slot_limit_import_title');
+      descText = t('slot_limit_import_desc', { title: rawNewTitle });
     } else if (action === 'all_shared_warning' || action === 'play') {
-      titleText = escapeHtml(t('slot_limit_all_shared_title'));
-      descText = escapeHtml(t('slot_limit_all_shared_desc', { title: safeNewTitle }));
+      titleText = t('slot_limit_all_shared_title');
+      descText = t('slot_limit_all_shared_desc', { title: rawNewTitle });
     }
 
     const modal = document.createElement('div');
@@ -563,75 +563,134 @@ export function promptSlotSelectionForReplacement({
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-labelledby', 'slot-replacement-modal-title');
 
-    const slotsHtml = slots.map((slot, i) => {
-      const cardCount = slot.cardCount || 0;
+    const isAllSharedWarning = action === 'all_shared_warning' || action === 'play';
+
+    const card = document.createElement('div');
+    card.className = 'm3-dialog-card bg-white rounded-3xl max-w-md w-full shadow-2xl border border-[var(--md-sys-color-outline-variant,#e2e8f0)] overflow-hidden flex flex-col p-6 animate-scale-up';
+
+    const headerRow = document.createElement('div');
+    headerRow.className = 'flex items-center gap-3 mb-3';
+    const iconBox = document.createElement('div');
+    iconBox.className = 'w-11 h-11 rounded-2xl bg-blue-50 text-[#3b82f7] flex items-center justify-center shrink-0 border border-blue-200/60';
+    const headerIcon = document.createElement('span');
+    headerIcon.className = 'material-symbols-rounded text-2xl';
+    headerIcon.textContent = isAllSharedWarning ? 'cloud_off' : 'swap_horiz';
+    iconBox.appendChild(headerIcon);
+
+    const headerMeta = document.createElement('div');
+    headerMeta.className = 'min-w-0';
+    const h3 = document.createElement('h3');
+    h3.id = 'slot-replacement-modal-title';
+    h3.className = 'text-base font-bold text-[var(--md-sys-color-on-surface,#0f172a)] leading-tight';
+    h3.textContent = titleText;
+    const slotsSubtitle = document.createElement('span');
+    slotsSubtitle.className = 'text-[11px] font-medium text-[#3b82f7]';
+    slotsSubtitle.textContent = `3 ${t('slots_label')}`;
+    headerMeta.append(h3, slotsSubtitle);
+    headerRow.append(iconBox, headerMeta);
+
+    const descP = document.createElement('p');
+    descP.className = 'text-xs text-[var(--md-sys-color-on-surface-variant,#64748b)] leading-relaxed mb-4';
+    descP.textContent = descText;
+
+    const slotsList = document.createElement('div');
+    slotsList.className = 'space-y-2.5 max-h-[50vh] overflow-y-auto pr-1';
+
+    slots.forEach((slot, i) => {
+      const cardCount = Math.max(0, Number(slot.cardCount) || 0);
       const countLabel = `${cardCount} ${cardCount === 1 ? t('card_unit_singular') : t('cards_unit')}`;
-      const title = escapeHtml(slot.title || `Slot ${i + 1}`);
+      const slotTitle = String(slot.title || `Slot ${i + 1}`);
       const isExam = Boolean(slot.isExam || slot.mode === 'exam');
       const isShared = Boolean(slot.shareSlug);
 
-      return `
-        <div class="p-3.5 rounded-2xl border border-[var(--md-sys-color-outline-variant,#e2e8f0)] bg-[var(--md-sys-color-surface-container-low,#f8fafc)] flex items-center justify-between gap-3 hover:border-red-300 transition-colors">
-          <div class="flex items-center gap-3 min-w-0">
-            <div class="w-9 h-9 rounded-xl bg-blue-50 text-[#3b82f7] flex items-center justify-center font-bold text-xs shrink-0 border border-blue-200/60">
-              ${i + 1}
-            </div>
-            <div class="min-w-0">
-              <h4 class="text-sm font-semibold text-[var(--md-sys-color-on-surface,#0f172a)] truncate" title="${title}">
-                ${title}
-              </h4>
-              <p class="text-xs text-[var(--md-sys-color-on-surface-variant,#64748b)] flex items-center gap-2 mt-0.5">
-                <span>${countLabel}</span>
-                ${isExam ? `<span class="text-purple-600 font-medium flex items-center gap-0.5"><span class="material-symbols-rounded text-xs">bolt</span> ${t('mix_label')}</span>` : ''}
-                ${isShared ? `<span class="text-[#3b82f7] font-medium flex items-center gap-0.5"><span class="material-symbols-rounded text-xs">link</span> ${t('shared')}</span>` : ''}
-              </p>
-            </div>
-          </div>
-          <button type="button" data-slot-index="${i}" class="slot-replace-select-btn px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 active:bg-red-200 text-red-600 font-medium text-xs flex items-center gap-1 shrink-0 transition-colors cursor-pointer border border-red-200">
-            <span class="material-symbols-rounded text-base">delete</span>
-            <span>${t('delete_and_replace')}</span>
-          </button>
-        </div>
-      `;
-    }).join('');
+      const row = document.createElement('div');
+      row.className = 'p-3.5 rounded-2xl border border-[var(--md-sys-color-outline-variant,#e2e8f0)] bg-[var(--md-sys-color-surface-container-low,#f8fafc)] flex items-center justify-between gap-3 hover:border-red-300 transition-colors';
 
-    const isAllSharedWarning = action === 'all_shared_warning' || action === 'play';
+      const leftGroup = document.createElement('div');
+      leftGroup.className = 'flex items-center gap-3 min-w-0';
 
-    modal.innerHTML = `
-      <div class="m3-dialog-card bg-white rounded-3xl max-w-md w-full shadow-2xl border border-[var(--md-sys-color-outline-variant,#e2e8f0)] overflow-hidden flex flex-col p-6 animate-scale-up">
-        <div class="flex items-center gap-3 mb-3">
-          <div class="w-11 h-11 rounded-2xl bg-blue-50 text-[#3b82f7] flex items-center justify-center shrink-0 border border-blue-200/60">
-            <span class="material-symbols-rounded text-2xl">${isAllSharedWarning ? 'cloud_off' : 'swap_horiz'}</span>
-          </div>
-          <div class="min-w-0">
-            <h3 id="slot-replacement-modal-title" class="text-base font-bold text-[var(--md-sys-color-on-surface,#0f172a)] leading-tight">
-              ${titleText}
-            </h3>
-            <span class="text-[11px] font-medium text-[#3b82f7]">3 ${t('slots_label')}</span>
-          </div>
-        </div>
+      const numBadge = document.createElement('div');
+      numBadge.className = 'w-9 h-9 rounded-xl bg-blue-50 text-[#3b82f7] flex items-center justify-center font-bold text-xs shrink-0 border border-blue-200/60';
+      numBadge.textContent = String(i + 1);
 
-        <p class="text-xs text-[var(--md-sys-color-on-surface-variant,#64748b)] leading-relaxed mb-4">
-          ${descText}
-        </p>
+      const textGroup = document.createElement('div');
+      textGroup.className = 'min-w-0';
 
-        <div class="space-y-2.5 max-h-[50vh] overflow-y-auto pr-1">
-          ${slotsHtml}
-        </div>
+      const h4 = document.createElement('h4');
+      h4.className = 'text-sm font-semibold text-[var(--md-sys-color-on-surface,#0f172a)] truncate';
+      h4.title = slotTitle;
+      h4.textContent = slotTitle;
 
-        <div class="mt-5 pt-3 border-t border-[var(--md-sys-color-outline-variant,#e2e8f0)] flex items-center justify-between gap-2">
-          <button type="button" id="slot-replace-cancel-btn" class="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--md-sys-color-on-surface-variant,#64748b)] hover:bg-[var(--md-sys-color-surface-container-high,#e2e8f0)] transition-colors cursor-pointer">
-            ${t('cancel')}
-          </button>
-          ${isAllSharedWarning ? `
-          <button type="button" id="slot-replace-unsynced-btn" class="px-3.5 py-2 rounded-xl text-xs font-semibold text-[#3b82f7] hover:bg-blue-50 border border-blue-200 transition-colors cursor-pointer flex items-center gap-1.5">
-            <span class="material-symbols-rounded text-base">cloud_off</span>
-            <span>${t('play_without_sync')}</span>
-          </button>
-          ` : ''}
-        </div>
-      </div>
-    `;
+      const metaP = document.createElement('p');
+      metaP.className = 'text-xs text-[var(--md-sys-color-on-surface-variant,#64748b)] flex items-center gap-2 mt-0.5';
+      const countSpan = document.createElement('span');
+      countSpan.textContent = countLabel;
+      metaP.appendChild(countSpan);
+
+      if (isExam) {
+        const examSpan = document.createElement('span');
+        examSpan.className = 'text-purple-600 font-medium flex items-center gap-0.5';
+        const boltIcon = document.createElement('span');
+        boltIcon.className = 'material-symbols-rounded text-xs';
+        boltIcon.textContent = 'bolt';
+        examSpan.append(boltIcon, document.createTextNode(` ${t('mix_label')}`));
+        metaP.appendChild(examSpan);
+      }
+
+      if (isShared) {
+        const sharedSpan = document.createElement('span');
+        sharedSpan.className = 'text-[#3b82f7] font-medium flex items-center gap-0.5';
+        const linkIcon = document.createElement('span');
+        linkIcon.className = 'material-symbols-rounded text-xs';
+        linkIcon.textContent = 'link';
+        sharedSpan.append(linkIcon, document.createTextNode(` ${t('shared')}`));
+        metaP.appendChild(sharedSpan);
+      }
+
+      textGroup.append(h4, metaP);
+      leftGroup.append(numBadge, textGroup);
+
+      const replaceBtn = document.createElement('button');
+      replaceBtn.type = 'button';
+      replaceBtn.dataset.slotIndex = String(i);
+      replaceBtn.className = 'slot-replace-select-btn px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 active:bg-red-200 text-red-600 font-medium text-xs flex items-center gap-1 shrink-0 transition-colors cursor-pointer border border-red-200';
+      const delIcon = document.createElement('span');
+      delIcon.className = 'material-symbols-rounded text-base';
+      delIcon.textContent = 'delete';
+      const delLabel = document.createElement('span');
+      delLabel.textContent = t('delete_and_replace');
+      replaceBtn.append(delIcon, delLabel);
+
+      row.append(leftGroup, replaceBtn);
+      slotsList.appendChild(row);
+    });
+
+    const footer = document.createElement('div');
+    footer.className = 'mt-5 pt-3 border-t border-[var(--md-sys-color-outline-variant,#e2e8f0)] flex items-center justify-between gap-2';
+
+    const cancelActionBtn = document.createElement('button');
+    cancelActionBtn.type = 'button';
+    cancelActionBtn.id = 'slot-replace-cancel-btn';
+    cancelActionBtn.className = 'px-4 py-2 rounded-xl text-xs font-semibold text-[var(--md-sys-color-on-surface-variant,#64748b)] hover:bg-[var(--md-sys-color-surface-container-high,#e2e8f0)] transition-colors cursor-pointer';
+    cancelActionBtn.textContent = t('cancel');
+    footer.appendChild(cancelActionBtn);
+
+    if (isAllSharedWarning) {
+      const unsyncedActionBtn = document.createElement('button');
+      unsyncedActionBtn.type = 'button';
+      unsyncedActionBtn.id = 'slot-replace-unsynced-btn';
+      unsyncedActionBtn.className = 'px-3.5 py-2 rounded-xl text-xs font-semibold text-[#3b82f7] hover:bg-blue-50 border border-blue-200 transition-colors cursor-pointer flex items-center gap-1.5';
+      const offIcon = document.createElement('span');
+      offIcon.className = 'material-symbols-rounded text-base';
+      offIcon.textContent = 'cloud_off';
+      const offLabel = document.createElement('span');
+      offLabel.textContent = t('play_without_sync');
+      unsyncedActionBtn.append(offIcon, offLabel);
+      footer.appendChild(unsyncedActionBtn);
+    }
+
+    card.append(headerRow, descP, slotsList, footer);
+    modal.appendChild(card);
 
     document.body.appendChild(modal);
     requestAnimationFrame(() => {
@@ -1196,10 +1255,10 @@ export async function syncSlotsToCloud() {
     return;
   }
 
-  // Ensure initial cloud merge ("most recent decks and highest stats") runs BEFORE any local push can overwrite cloud data
+  // Ensure initial cloud merge ("most recent decks and highest stats") completes BEFORE any local push can overwrite cloud data
   if (cloudHydratedForUid !== user.uid) {
     await loadSlotsFromCloud();
-    if (isSessionClearing || !auth.currentUser || auth.currentUser.uid !== user.uid) return;
+    if (isSessionClearing || !auth.currentUser || auth.currentUser.uid !== user.uid || cloudHydratedForUid !== user.uid) return;
   }
 
   if (isSyncInFlight) {
@@ -1474,32 +1533,51 @@ export async function loadSlotsFromCloud() {
     return false;
   }
 
-  cloudHydratedForUid = user.uid;
-  try {
-    const cloudData = await getCloudSlots();
-    if (!cloudData || cloudData.syncDisabled) return false;
-
-    const syncDetails = { hasSlotChanges: false, hasDeckChanges: false, hasAnyChanges: false };
-    const hasChanges = applyCloudSlotsData(cloudData, { outDetails: syncDetails });
-
-    // Broadcast sync update event across page
-    try {
-      window.dispatchEvent(new CustomEvent('flashcards:sync-updated', {
-        detail: {
-          hasSlotChanges: syncDetails.hasSlotChanges,
-          hasDeckChanges: syncDetails.hasDeckChanges,
-          hasChanges,
-          lastSyncedAt: cloudData.lastSyncedAt || Date.now(),
-          source: 'cloud-load'
-        }
-      }));
-    } catch (e) {}
-
-    return hasChanges;
-  } catch (e) {
-    console.warn('Erro ao carregar slots da nuvem:', e);
-    return false;
+  if (cloudHydrationPromise && cloudHydrationInFlightUid === user.uid) {
+    return await cloudHydrationPromise;
   }
+
+  const targetUid = user.uid;
+  const startEpoch = syncSessionEpoch;
+  cloudHydrationInFlightUid = targetUid;
+  cloudHydrationPromise = (async () => {
+    try {
+      const cloudData = await getCloudSlots();
+      if (isSessionClearing || startEpoch !== syncSessionEpoch || !auth.currentUser || auth.currentUser.uid !== targetUid) {
+        return false;
+      }
+      if (!cloudData || cloudData.syncDisabled) return false;
+
+      const syncDetails = { hasSlotChanges: false, hasDeckChanges: false, hasAnyChanges: false };
+      const hasChanges = applyCloudSlotsData(cloudData, { outDetails: syncDetails });
+      cloudHydratedForUid = targetUid;
+
+      // Broadcast sync update event across page
+      try {
+        window.dispatchEvent(new CustomEvent('flashcards:sync-updated', {
+          detail: {
+            hasSlotChanges: syncDetails.hasSlotChanges,
+            hasDeckChanges: syncDetails.hasDeckChanges,
+            hasChanges,
+            lastSyncedAt: cloudData.lastSyncedAt || Date.now(),
+            source: 'cloud-load'
+          }
+        }));
+      } catch (e) {}
+
+      return hasChanges;
+    } catch (e) {
+      console.warn('Erro ao carregar slots da nuvem:', e);
+      return false;
+    } finally {
+      if (cloudHydrationInFlightUid === targetUid) {
+        cloudHydrationInFlightUid = null;
+        cloudHydrationPromise = null;
+      }
+    }
+  })();
+
+  return await cloudHydrationPromise;
 }
 
 /**
@@ -2069,6 +2147,8 @@ export function clearUserLocalSessionData() {
   syncSessionEpoch += 1;
   isSessionClearing = true;
   cloudHydratedForUid = null;
+  cloudHydrationInFlightUid = null;
+  cloudHydrationPromise = null;
   if (syncTimeout) {
     clearTimeout(syncTimeout);
     syncTimeout = null;

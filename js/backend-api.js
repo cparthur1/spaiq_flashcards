@@ -9,20 +9,32 @@ import { getCurrentUserToken } from './firebase-client.js';
 export const BACKEND_URL = 'https://flashcards-backend.camblu.workers.dev';
 
 async function fetchWithAuth(endpoint, options = {}) {
-  const token = await getCurrentUserToken();
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(options.headers || {})
+  const executeRequest = async (forceRefresh = false) => {
+    const token = await getCurrentUserToken(forceRefresh);
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(options.headers || {})
+    };
+
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    const fetchOpts = { ...options, headers };
+    if (!fetchOpts.signal && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      fetchOpts.signal = AbortSignal.timeout(30000);
+    }
+
+    return await fetch(`${BACKEND_URL}${endpoint}`, fetchOpts);
   };
 
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
+  let response = await executeRequest(false);
+  if (response.status === 401 && !options._skipAuthRetry) {
+    const refreshedToken = await getCurrentUserToken(true);
+    if (refreshedToken) {
+      response = await executeRequest(true);
+    }
   }
-
-  const response = await fetch(`${BACKEND_URL}${endpoint}`, {
-    ...options,
-    headers
-  });
 
   return response;
 }

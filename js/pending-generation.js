@@ -22,7 +22,13 @@ function openDatabase() {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
       }
     };
-    request.onsuccess = (e) => resolve(e.target.result);
+    request.onsuccess = (e) => {
+      const db = e.target.result;
+      db.onversionchange = () => {
+        try { db.close(); } catch (_) {}
+      };
+      resolve(db);
+    };
     request.onerror = (e) => reject(e.target.error);
   });
 }
@@ -85,8 +91,9 @@ function deserializeFiles(serializedList) {
  * @returns {Promise<boolean>}
  */
 export async function savePendingGeneration(data) {
+  let db = null;
   try {
-    const db = await openDatabase();
+    db = await openDatabase();
     const serializedFiles = await serializeFiles(data.files || []);
     const record = {
       id: PENDING_KEY,
@@ -101,9 +108,10 @@ export async function savePendingGeneration(data) {
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.put(record);
-      req.onsuccess = () => resolve(true);
-      req.onerror = (e) => reject(e.target.error);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = (e) => reject(tx.error || e.target.error);
+      tx.onabort = (e) => reject(tx.error || e.target.error || new Error('IndexedDB transaction aborted'));
+      store.put(record);
     });
 
     try {
@@ -115,6 +123,10 @@ export async function savePendingGeneration(data) {
   } catch (err) {
     console.warn('[PendingGen] Erro ao salvar geração pendente:', err);
     return false;
+  } finally {
+    if (db) {
+      try { db.close(); } catch (_) {}
+    }
   }
 }
 
@@ -123,18 +135,25 @@ export async function savePendingGeneration(data) {
  * @returns {Promise<{ mode: string, prompt: string, language: string, customLanguage: string, files: File[] } | null>}
  */
 export async function getPendingGeneration() {
+  let db = null;
   try {
     const hasPending = localStorage.getItem(PENDING_STORAGE_FLAG) === 'true';
     if (!hasPending) return null;
 
-    const db = await openDatabase();
+    db = await openDatabase();
     const record = await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(PENDING_KEY);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = (e) => reject(e.target.error);
+      let result = null;
+      req.onsuccess = () => { result = req.result; };
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = (e) => reject(tx.error || e.target.error);
+      tx.onabort = (e) => reject(tx.error || e.target.error || new Error('IndexedDB transaction aborted'));
     });
+
+    try { db.close(); } catch (_) {}
+    db = null;
 
     if (!record) {
       await clearPendingGeneration();
@@ -158,6 +177,10 @@ export async function getPendingGeneration() {
   } catch (err) {
     console.warn('[PendingGen] Erro ao recuperar geração pendente:', err);
     return null;
+  } finally {
+    if (db) {
+      try { db.close(); } catch (_) {}
+    }
   }
 }
 
@@ -165,14 +188,25 @@ export async function getPendingGeneration() {
  * Clears pending generation from IndexedDB and localStorage
  */
 export async function clearPendingGeneration() {
+  let db = null;
   try {
     localStorage.removeItem(PENDING_STORAGE_FLAG);
     localStorage.removeItem('spaiq_pending_gen_mode');
-    const db = await openDatabase();
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    store.delete(PENDING_KEY);
-  } catch (e) {}
+    db = await openDatabase();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = (e) => reject(tx.error || e.target.error);
+      tx.onabort = (e) => reject(tx.error || e.target.error || new Error('IndexedDB transaction aborted'));
+      store.delete(PENDING_KEY);
+    });
+  } catch (e) {
+  } finally {
+    if (db) {
+      try { db.close(); } catch (_) {}
+    }
+  }
 }
 
 /**

@@ -233,13 +233,14 @@ test('worker /api/ai/generate blocks logged-in non-Pro users on isNewDeck=false 
     if (urlStr.includes('/api/clube/status')) {
       return new Response(JSON.stringify({ active: false, tier: 'none', tierCode: 0, validUntil: null }), { status: 200 });
     }
-    if (urlStr.includes('generativelanguage.googleapis.com')) {
+    const { hostname } = new URL(urlStr);
+    if (hostname === 'generativelanguage.googleapis.com') {
       geminiCalls += 1;
       return new Response(JSON.stringify({
         candidates: [{ content: { parts: [{ text: 'ok' }] } }]
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
-    if (urlStr.includes('identitytoolkit.googleapis.com')) {
+    if (hostname === 'identitytoolkit.googleapis.com') {
       return new Response(JSON.stringify({}), { status: 200 });
     }
     throw new Error(`Unexpected fetch: ${urlStr} (${init.method || 'GET'})`);
@@ -662,10 +663,11 @@ test('worker routes Clube CAMBLU users to CAMBLU_GEMINI_API_KEY on Vertex AI and
         validUntil: '2027-05-01T00:00:00.000Z'
       }), { status: 200 });
     }
-    if (urlStr.includes('identitytoolkit.googleapis.com')) {
+    const { hostname } = new URL(urlStr);
+    if (hostname === 'identitytoolkit.googleapis.com') {
       return new Response(JSON.stringify({}), { status: 200 });
     }
-    if (urlStr.includes('aiplatform.googleapis.com') || urlStr.includes('generativelanguage.googleapis.com')) {
+    if (hostname === 'aiplatform.googleapis.com' || hostname === 'generativelanguage.googleapis.com') {
       aiCalls.push({
         url: urlStr,
         apiKey: init.headers['x-goog-api-key']

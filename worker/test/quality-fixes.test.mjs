@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import worker, { validateWebhookUrl } from '../src/index.js';
-import { expandDottedFields, toFirestoreFields, fromFirestoreFields, updateUserDocument, deleteUserDocument, sha256Hex } from '../src/firestore.js';
+import { DELETE_FIELD, expandDottedFields, toFirestoreFields, fromFirestoreFields, updateUserDocument, deleteUserDocument, sha256Hex } from '../src/firestore.js';
 import { verifyFirebaseIdToken } from '../src/google-auth.js';
 import { callGeminiWithCoverageAudit } from '../src/gemini.js';
 import { createSubscription, addMonthsIso } from '../src/stripe.js';
@@ -460,7 +460,7 @@ test('worker /api/ai/generate returns 400 on malformed JSON, fails closed on Fir
     if (urlStr.includes('/api/clube/status')) {
       return new Response(JSON.stringify({ active: false, tier: 'none', tierCode: 0 }), { status: 200 });
     }
-    if (urlStr.includes('generativelanguage.googleapis.com')) {
+    if (new URL(urlStr).hostname === 'generativelanguage.googleapis.com') {
       return new Response('Gemini overload', { status: 503 });
     }
     throw new Error(`Unexpected fetch: ${urlStr} (${method})`);
@@ -587,7 +587,7 @@ test('worker /api/ai/generate enforces Cloudflare Turnstile and per-IP rate limi
       const ok = bodyStr.includes('response=valid-turnstile-token-123');
       return new Response(JSON.stringify({ success: ok }), { status: 200 });
     }
-    if (urlStr.includes('generativelanguage.googleapis.com')) {
+    if (new URL(urlStr).hostname === 'generativelanguage.googleapis.com') {
       geminiCalls += 1;
       return new Response(JSON.stringify({
         candidates: [{ content: { parts: [{ text: '[{"type":"open","description":"Q","answer":"A"}]' }] } }]
@@ -751,17 +751,18 @@ test('pro_18m activates via async Pix webhook idempotently, reports non-recurrin
       }
       return new Response(JSON.stringify({}), { status: 200 });
     }
-    if (urlStr.includes('identitytoolkit.googleapis.com/v1/projects/') && urlStr.includes('accounts:update')) {
+    const { hostname, pathname } = new URL(urlStr);
+    if (hostname === 'identitytoolkit.googleapis.com' && pathname.includes('accounts:update')) {
       claimUpdates.push(JSON.parse(init.body));
       return new Response(JSON.stringify({}), { status: 200 });
     }
-    if (urlStr.includes('/documents/app_config/lifetime_pro')) {
+    if (pathname.includes('/documents/app_config/pro_whitelist')) {
       return new Response(JSON.stringify({ fields: { emails: { arrayValue: { values: [] } } } }), { status: 200 });
     }
-    if (urlStr.includes('camblu.cloudfunctions.net')) {
+    if (hostname === 'southamerica-east1-camblu.cloudfunctions.net' || hostname.endsWith('.camblu.cloudfunctions.net')) {
       return new Response(JSON.stringify({ active: false, tier: 'none', tierCode: 0 }), { status: 200 });
     }
-    if (urlStr.includes('api.stripe.com/v1/checkout/sessions/cs_pix_18m')) {
+    if (hostname === 'api.stripe.com' && pathname.includes('/v1/checkout/sessions/cs_pix_18m')) {
       return new Response(JSON.stringify({
         id: 'cs_pix_18m',
         mode: 'payment',
@@ -870,6 +871,61 @@ test('pro_18m activates via async Pix webhook idempotently, reports non-recurrin
     assert.equal(expiredEntitlement.isPro, false);
     assert.equal(storedSub.status, 'expired');
     assert.equal(claimUpdates.at(-1)?.isPro, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Firestore OCC handles HTTP 400 FAILED_PRECONDITION, DELETE_FIELD omits field value, and /api/ai/generate blocks spoofed fileUri', async () => {
+  const keys = await createTestKeyMaterial('kid-sec-audit-fixes');
+  const originalFetch = globalThis.fetch;
+  let capturedPatchUrl = '';
+  let capturedPatchBody = null;
+
+  globalThis.fetch = async (url, init = {}) => {
+    const urlStr = String(url);
+    const { hostname, pathname } = new URL(urlStr);
+    if (urlStr === 'https://oauth2.googleapis.com/token') {
+      return new Response(JSON.stringify({ access_token: 'admin-tok', expires_in: 3600 }), { status: 200 });
+    }
+    if (hostname === 'firestore.googleapis.com' && pathname.includes('/documents/users/uid-del-field') && init.method === 'PATCH') {
+      capturedPatchUrl = urlStr;
+      capturedPatchBody = JSON.parse(init.body);
+      return new Response(JSON.stringify({}), { status: 200 });
+    }
+    if (hostname === 'firestore.googleapis.com' && pathname.includes('/documents/users/uid-occ-400') && init.method === 'PATCH') {
+      return new Response(JSON.stringify({ error: { code: 400, status: 'FAILED_PRECONDITION', message: 'updateTime mismatch' } }), { status: 400 });
+    }
+    throw new Error(`Unexpected fetch: ${urlStr}`);
+  };
+
+  try {
+    // 1. DELETE_FIELD includes key in updateMask.fieldPaths without writing nullValue
+    await updateUserDocument(keys.serviceAccount, 'uid-del-field', { stats: DELETE_FIELD, lastSyncedAt: 123 });
+    assert.equal(capturedPatchUrl.includes('updateMask.fieldPaths=stats'), true);
+    assert.equal('stats' in (capturedPatchBody.fields || {}), false);
+    assert.equal(capturedPatchBody.fields.lastSyncedAt.integerValue, '123');
+
+    // 2. HTTP 400 FAILED_PRECONDITION maps to err.code === 'CONFLICT'
+    await assert.rejects(
+      () => updateUserDocument(keys.serviceAccount, 'uid-occ-400', { extraGenerations: 2 }, { updateTime: '2026-01-01T00:00:00Z' }),
+      (err) => err?.code === 'CONFLICT'
+    );
+
+    // 3. Spoofed fileData.fileUri is rejected with 400 before Gemini call
+    const spoofRes = await worker.fetch(new Request('https://flashcards.camblu.org/api/ai/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.55' },
+      body: JSON.stringify({
+        isNewDeck: true,
+        stream: false,
+        contents: [{
+          role: 'user',
+          parts: [{ fileData: { fileUri: 'https://evil.example/?generativelanguage.googleapis.com', mimeType: 'video/mp4' } }]
+        }]
+      })
+    }), { GEMINI_API_KEY: 'fake-key' }, { waitUntil: () => {} });
+    assert.equal(spoofRes.status, 400);
   } finally {
     globalThis.fetch = originalFetch;
   }

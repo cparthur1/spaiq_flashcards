@@ -390,53 +390,54 @@ export function computeAiStats({
     }
 
     // 1. Group Decks into Subjects
-    const subjectsMap = {};
-
-    // Seed subjects with known mapped decks
-    Object.keys(deckSubjectMap).forEach(title => {
-        const subj = deckSubjectMap[title] || "Outros";
-        if (!subjectsMap[subj]) {
-            subjectsMap[subj] = {
+    const subjectsMap = new Map();
+    const getDeckSubject = (title) => (Object.hasOwn(deckSubjectMap, title) ? deckSubjectMap[title] : null) || "Outros";
+    const ensureSubject = (subj, initialDecks = []) => {
+        if (!subjectsMap.has(subj)) {
+            subjectsMap.set(subj, {
                 subject: subj,
-                decks: [],
+                decks: [...initialDecks],
                 totalAnswered: 0,
                 totalCorrect: 0,
                 totalSessions: 0
-            };
+            });
         }
-        if (!subjectsMap[subj].decks.includes(title)) {
-            subjectsMap[subj].decks.push(title);
+        return subjectsMap.get(subj);
+    };
+
+    // Seed subjects with known mapped decks
+    Object.keys(deckSubjectMap).forEach(title => {
+        const subj = getDeckSubject(title);
+        const entry = ensureSubject(subj);
+        if (!entry.decks.includes(title)) {
+            entry.decks.push(title);
         }
     });
 
     // Aggregate stats from history sessions
     (history || []).forEach(sess => {
         const title = sess.deckTitle || currentDeckTitle;
-        const subj = deckSubjectMap[title] || "Outros";
-        if (!subjectsMap[subj]) {
-            subjectsMap[subj] = { subject: subj, decks: [title], totalAnswered: 0, totalCorrect: 0, totalSessions: 0 };
-        }
-        subjectsMap[subj].totalSessions++;
-        subjectsMap[subj].totalAnswered += (sess.cardsAnswered || 0);
-        subjectsMap[subj].totalCorrect += (sess.correctCount || 0);
+        const subj = getDeckSubject(title);
+        const entry = ensureSubject(subj, [title]);
+        entry.totalSessions++;
+        entry.totalAnswered += (sess.cardsAnswered || 0);
+        entry.totalCorrect += (sess.correctCount || 0);
     });
 
     // Aggregate stats from current session
     if (currentSession && currentSession.cardsAnswered > 0) {
         const title = currentSession.deckTitle || currentDeckTitle;
-        const subj = deckSubjectMap[title] || "Outros";
-        if (!subjectsMap[subj]) {
-            subjectsMap[subj] = { subject: subj, decks: [title], totalAnswered: 0, totalCorrect: 0, totalSessions: 0 };
-        }
-        subjectsMap[subj].totalAnswered += (currentSession.cardsAnswered || 0);
-        subjectsMap[subj].totalCorrect += (currentSession.correctCount || 0);
+        const subj = getDeckSubject(title);
+        const entry = ensureSubject(subj, [title]);
+        entry.totalAnswered += (currentSession.cardsAnswered || 0);
+        entry.totalCorrect += (currentSession.correctCount || 0);
         // Only increment session count if not already archived
         if (!history || !history.some(h => h.id === currentSession.id)) {
-            subjectsMap[subj].totalSessions++;
+            entry.totalSessions++;
         }
     }
 
-    const subjectsStats = Object.values(subjectsMap).map(s => {
+    const subjectsStats = Array.from(subjectsMap.values()).map(s => {
         const acc = s.totalAnswered > 0 ? Math.round((s.totalCorrect / s.totalAnswered) * 100) : 0;
         return {
             subject: s.subject,
@@ -448,11 +449,16 @@ export function computeAiStats({
         };
     }).sort((a, b) => b.accuracy - a.accuracy || b.totalAnswered - a.totalAnswered);
 
+    const forbiddenKeys = new Set(['__proto__', 'constructor', 'prototype']);
+    const isSafeKey = (k) => typeof k === 'string' && k.length > 0 && !forbiddenKeys.has(k);
+
     // 2. Group Cards of Current Deck into Topics
-    const cardTopicsList = categories.cardTopicsByDeck?.[currentDeckTitle] || [];
-    const cardTopicMap = {};
+    const cardTopicsList = (categories.cardTopicsByDeck && Object.hasOwn(categories.cardTopicsByDeck, currentDeckTitle))
+        ? categories.cardTopicsByDeck[currentDeckTitle]
+        : [];
+    const cardTopicMap = new Map();
     cardTopicsList.forEach(ct => {
-        if (ct.cardIndex !== undefined) cardTopicMap[ct.cardIndex] = ct.topic;
+        if (ct.cardIndex !== undefined) cardTopicMap.set(ct.cardIndex, ct.topic);
     });
 
     const cardTopicsBySignature = categories.cardTopicsBySignature || {};
@@ -477,31 +483,35 @@ export function computeAiStats({
         stripHtml(sc.description || '').toLowerCase()
     ).filter(k => k.length > 0);
 
-    const topicsMap = {};
+    const topicsMap = new Map();
     (allQuestions || []).forEach((card, idx) => {
         if (!card || card.type === 'divisor' || card.type === 'divider' || card.type === 'note') return;
 
         const sig = getCardSignature(card);
-        const topic = card.topic || card.aiTopic || (sig ? cardTopicsBySignature[sig] : null) || cardTopicMap[idx] || "Geral";
+        const sigTopic = (sig && isSafeKey(sig) && Object.hasOwn(cardTopicsBySignature, sig))
+            ? cardTopicsBySignature[sig]
+            : null;
+        const topic = String(card.topic || card.aiTopic || sigTopic || cardTopicMap.get(idx) || "Geral");
         if (!card.aiTopic && topic !== "Geral") {
             card.aiTopic = topic;
         }
         if (!card.topic && topic !== "Geral") {
             card.topic = topic;
         }
-        if (sig && topic !== "Geral" && !cardTopicsBySignature[sig]) {
+        if (sig && isSafeKey(sig) && topic !== "Geral" && !Object.hasOwn(cardTopicsBySignature, sig)) {
             cardTopicsBySignature[sig] = topic;
         }
-        if (!topicsMap[topic]) {
-            topicsMap[topic] = {
+        if (!topicsMap.has(topic)) {
+            topicsMap.set(topic, {
                 topic: topic,
                 cardsCount: 0,
                 answeredCount: 0,
                 correctCount: 0,
                 hasStruggling: false
-            };
+            });
         }
-        topicsMap[topic].cardsCount++;
+        const topicEntry = topicsMap.get(topic);
+        topicEntry.cardsCount++;
 
         const cardCleanDesc = stripHtml(card.description || '').toLowerCase();
         const shortCardDesc = cardCleanDesc.slice(0, 40);
@@ -512,11 +522,11 @@ export function computeAiStats({
             (shortCardDesc.length > 10 && (sk.includes(shortCardDesc) || shortCardDesc.includes(sk.slice(0, 40))))
         );
         if (isStruggling) {
-            topicsMap[topic].hasStruggling = true;
+            topicEntry.hasStruggling = true;
         }
 
         // 1. Precise lookup via cardAnswers[sig]
-        let cardAnswer = sig && cardAnswers[sig] ? cardAnswers[sig] : null;
+        let cardAnswer = (sig && isSafeKey(sig) && Object.hasOwn(cardAnswers, sig)) ? cardAnswers[sig] : null;
 
         // 2. Lookup via answersLog
         let logEntry = null;
@@ -530,31 +540,32 @@ export function computeAiStats({
         }
 
         if (cardAnswer) {
-            topicsMap[topic].answeredCount++;
-            if (cardAnswer.isCorrect) topicsMap[topic].correctCount++;
+            topicEntry.answeredCount++;
+            if (cardAnswer.isCorrect) topicEntry.correctCount++;
         } else if (logEntry) {
-            topicsMap[topic].answeredCount++;
-            if (logEntry.isCorrect) topicsMap[topic].correctCount++;
+            topicEntry.answeredCount++;
+            if (logEntry.isCorrect) topicEntry.correctCount++;
         } else if (isCompleted) {
             // Deck was completed in this session: every card in the deck was answered!
-            topicsMap[topic].answeredCount++;
+            topicEntry.answeredCount++;
             if (isStruggling || (typeof card.wrongCount === 'number' && card.wrongCount > 0)) {
                 // Answered with error
             } else {
-                topicsMap[topic].correctCount++;
+                topicEntry.correctCount++;
             }
         }
     });
 
     // If sessionByTopic has recorded counts that are higher/richer, reconcile:
     Object.keys(sessionByTopic).forEach(topName => {
-        if (topicsMap[topName] && sessionByTopic[topName].total > topicsMap[topName].answeredCount) {
-            topicsMap[topName].answeredCount = sessionByTopic[topName].total;
-            topicsMap[topName].correctCount = Math.min(topicsMap[topName].answeredCount, sessionByTopic[topName].correct);
+        const topicEntry = topicsMap.get(topName);
+        if (topicEntry && sessionByTopic[topName].total > topicEntry.answeredCount) {
+            topicEntry.answeredCount = sessionByTopic[topName].total;
+            topicEntry.correctCount = Math.min(topicEntry.answeredCount, sessionByTopic[topName].correct);
         }
     });
 
-    const topicsStats = Object.values(topicsMap).map(t => {
+    const topicsStats = Array.from(topicsMap.values()).map(t => {
         const acc = t.answeredCount > 0 ? Math.round((t.correctCount / t.answeredCount) * 100) : null;
         return {
             topic: t.topic,

@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     sanitizeImageUrl,
+    sanitizeHttpUrl,
     sanitizeHexColor,
     safeJsonParse,
+    safeLocalStorageSet,
     sanitizeHtml,
     encodeStoragePayload,
     normalizeCard,
@@ -12,6 +14,8 @@ import {
     parseDeckBackupPayload,
     renderMathAndMarkdown
 } from '../js/utils.js';
+import { convertAnkiHtmlToText } from '../js/engine/apkg-importer.js';
+import { normalizeChartConfig } from '../js/chart-renderer.js';
 
 test('sanitizeImageUrl allows safe schemes and blocks XSS/SVG payloads', () => {
     assert.equal(sanitizeImageUrl('https://example.com/pic.png'), 'https://example.com/pic.png');
@@ -153,4 +157,30 @@ test('parseDeckBackupPayload validates array and object backup payloads', () => 
 
     assert.equal(parseDeckBackupPayload({ foo: 'bar' }).valid, false);
     assert.equal(parseDeckBackupPayload(null).valid, false);
+});
+
+test('sanitizeHttpUrl, sanitizeImageUrl traversal guard, and Anki/Chart hardening hold', () => {
+    assert.equal(sanitizeHttpUrl('https://invoice.stripe.com/i/acct_123'), 'https://invoice.stripe.com/i/acct_123');
+    assert.equal(sanitizeHttpUrl('data:image/png;base64,iVBORw0KGgo='), '');
+    assert.equal(sanitizeHttpUrl('javascript:alert(1)'), '');
+    assert.equal(sanitizeImageUrl('assets/../../etc/passwd'), '');
+    assert.equal(sanitizeImageUrl('https://example.com/a.png\n'), 'https://example.com/a.png');
+
+    const cleanedAnki = convertAnkiHtmlToText('<style>body{color:red}</style><script>alert(1)</script><iframe src="x">evil</iframe><p>Hello <b>World</b></p>');
+    assert.equal(cleanedAnki.includes('alert'), false);
+    assert.equal(cleanedAnki.includes('color:red'), false);
+    assert.equal(cleanedAnki.includes('evil'), false);
+    assert.equal(cleanedAnki.includes('Hello'), true);
+    assert.equal(cleanedAnki.includes('World'), true);
+
+    const chart = normalizeChartConfig({
+        type: 'bar',
+        data: { labels: ['A', 'B'], datasets: [{ label: 'Test', data: [1, 2] }] },
+        options: { devicePixelRatio: 50, indexAxis: 'y', scales: { y: { beginAtZero: true } } }
+    });
+    assert.equal(chart.options.devicePixelRatio, undefined);
+    assert.equal(chart.options.indexAxis, 'y');
+    assert.equal(chart.options.scales.y.beginAtZero, true);
+
+    assert.equal(typeof safeLocalStorageSet, 'function');
 });

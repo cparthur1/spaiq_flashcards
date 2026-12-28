@@ -143,21 +143,39 @@ export function escapeHtml(str) {
 
 let domPurifyHooksRegistered = false;
 
+export function safeLocalStorageSet(key, value) {
+    try {
+        localStorage.setItem(key, value);
+        return { ok: true, quotaExceeded: false };
+    } catch (err) {
+        const isQuota = Boolean(
+            err && (
+                err.name === 'QuotaExceededError' ||
+                err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+                err.code === 22 ||
+                err.code === 1014
+            )
+        );
+        console.warn('[Storage] Falha ao gravar em localStorage:', key, err?.message || err);
+        return { ok: false, quotaExceeded: isQuota, error: err };
+    }
+}
+
 function sanitizeInlineStyleValue(styleValue) {
     if (!styleValue || typeof styleValue !== 'string') return '';
-    // Block CSS behaviors/redressing primitives and external/script url()s inside style attributes
+    // Strict CSS property allowlist (safe highlight/text styling + KaTeX inline layout)
     const declarations = styleValue.split(';');
     const safeDecls = [];
-    const forbiddenPropRe = /^(?:position|z-index|inset|inset-inline|inset-block|behavior|-moz-binding|content)$/i;
-    const unsafeValRe = /url\s*\(|expression\s*\(|javascript:|vbscript:|@import/i;
+    const allowedPropRe = /^(?:color|background-color|font-weight|font-style|font-size|font-family|text-decoration|text-align|vertical-align|margin|margin-top|margin-right|margin-bottom|margin-left|padding|padding-top|padding-right|padding-bottom|padding-left|height|min-height|width|min-width|top|left|right|bottom|border-bottom|border-top|border-color|border-width|border-style|border-radius|line-height|letter-spacing|display)$/i;
+    const unsafeValRe = /url\s*\(|expression\s*\(|javascript:|vbscript:|@import|calc\s*\([^)]*9999/i;
 
     for (const rawDecl of declarations) {
         const colonIdx = rawDecl.indexOf(':');
         if (colonIdx <= 0) continue;
         const prop = rawDecl.slice(0, colonIdx).trim();
         const val = rawDecl.slice(colonIdx + 1).trim();
-        if (!prop || !val) continue;
-        if (forbiddenPropRe.test(prop) || unsafeValRe.test(val)) continue;
+        if (!prop || !val || val.length > 120) continue;
+        if (!allowedPropRe.test(prop) || unsafeValRe.test(val)) continue;
         safeDecls.push(`${prop}: ${val}`);
     }
     return safeDecls.join('; ');
@@ -217,37 +235,71 @@ export function sanitizeHtml(html, extraConfig = {}) {
         ensureDomPurifyHooks();
         const addTags = ['semantics', 'annotation', 'mark', ...(extraConfig.ADD_TAGS || [])];
         const addAttr = ['target', 'rel', 'referrerpolicy', 'class', 'style', 'aria-hidden', 'columnspacing', 'columnalign', 'rowspacing', 'data-chart-config', ...(extraConfig.ADD_ATTR || [])];
+        const forbidTags = ['image', 'use', 'foreignObject', ...(extraConfig.FORBID_TAGS || [])];
         return DOMPurify.sanitize(html, {
             USE_PROFILES: { html: true, mathMl: true, svg: true },
             ...extraConfig,
             ADD_TAGS: addTags,
-            ADD_ATTR: addAttr
+            ADD_ATTR: addAttr,
+            FORBID_TAGS: forbidTags
         });
     }
     return escapeHtml(html);
 }
 
 /**
+ * Valida e sanitiza URLs HTTP(S) para links externos (<a href>).
+ * @param {string} url
+ * @returns {string}
+ */
+export function sanitizeHttpUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim().replace(/[\x00-\x1F\x7F]/g, '');
+    if (!trimmed) return '';
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            return parsed.href;
+        }
+    } catch {
+        return '';
+    }
+    return '';
+}
+
+/**
  * Valida e sanitiza URLs de imagens contra esquemas maliciosos (javascript:, SVG data URI, etc.).
- * Permite apenas http, https, blob, data:image/{png,jpeg,jpg,gif,webp,avif,bmp,ico};base64 e caminhos relativos seguros de assets.
+ * Permite estritamente allowlist: http, https, blob, data:image/{png,jpeg,jpg,gif,webp,avif,bmp,ico};base64 e caminhos relativos seguros de assets.
  * @param {string} url - URL ou URI da imagem
  * @returns {string} - URL sanitizada ou string vazia se insegura
  */
 export function sanitizeImageUrl(url) {
     if (!url || typeof url !== 'string') return '';
-    const trimmed = url.trim();
-    const lower = trimmed.toLowerCase();
-    if (lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:image/svg') || lower.startsWith('data:text') || lower.startsWith('data:application')) {
+    const trimmed = url.trim().replace(/[\x00-\x1F\x7F]/g, '');
+    if (!trimmed) return '';
+
+    if (/^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|ico);base64,[a-z0-9+/=\s]+$/i.test(trimmed)) {
+        return trimmed.replace(/[<>"']/g, '');
+    }
+
+    if (/^(?:\.\.?\/)?assets\/[a-zA-Z0-9_./ -]+$/.test(trimmed)) {
+        const withoutPrefix = trimmed.replace(/^\.\.?\//, '');
+        if (!withoutPrefix.includes('..')) {
+            return trimmed.replace(/[<>"']/g, '');
+        }
         return '';
     }
-    if (
-        lower.startsWith('http://') ||
-        lower.startsWith('https://') ||
-        lower.startsWith('blob:') ||
-        /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|ico);base64,[a-z0-9+/=\s]+$/i.test(trimmed) ||
-        /^(?:\.\.?\/)?assets\/[a-zA-Z0-9_./ -]+$/.test(trimmed)
-    ) {
-        return trimmed.replace(/[<"']/g, '');
+
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            return parsed.href.replace(/[<>"']/g, '');
+        }
+        if (parsed.protocol === 'blob:') {
+            return trimmed.replace(/[<>"']/g, '');
+        }
+    } catch {
+        return '';
     }
     return '';
 }
@@ -473,7 +525,9 @@ export function renderMathAndMarkdown(text) {
             try {
                 return katex.renderToString(mathItem.text, {
                     displayMode: type === 'BLOCK',
-                    throwOnError: false
+                    throwOnError: false,
+                    maxExpand: 1000,
+                    maxSize: 10
                 });
             } catch (err) {
                 console.error("KaTeX error:", err);

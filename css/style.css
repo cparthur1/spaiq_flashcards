@@ -5427,11 +5427,6 @@ a.google-profile-row:active {
     pointer-events: auto;
 }
 
-html.dark #shared-deck-loader,
-body.dark-theme #shared-deck-loader {
-    background: rgba(15, 23, 42, 0.96);
-}
-
 #shared-deck-loader.is-visible {
     opacity: 1;
     transform: scale(1);
@@ -5458,13 +5453,6 @@ body.dark-theme #shared-deck-loader {
     flex-direction: column;
     align-items: center;
     text-align: center;
-}
-
-html.dark .shared-loader-card,
-body.dark-theme .shared-loader-card {
-    background: #1e293b;
-    border-color: rgba(59, 130, 247, 0.28);
-    box-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.5);
 }
 
 .shared-loader-stack {
@@ -5540,22 +5528,12 @@ body.dark-theme .shared-loader-card {
     letter-spacing: -0.01em;
 }
 
-html.dark .shared-loader-title,
-body.dark-theme .shared-loader-title {
-    color: #f8fafc;
-}
-
 .shared-loader-subtitle {
     font-size: 13px;
     font-weight: 550;
     color: #64748b;
     margin: 0 0 18px;
     line-height: 1.45;
-}
-
-html.dark .shared-loader-subtitle,
-body.dark-theme .shared-loader-subtitle {
-    color: #94a3b8;
 }
 
 .shared-loader-track {
@@ -5683,22 +5661,6 @@ body.dark-theme .shared-loader-subtitle {
     background: rgba(255, 255, 255, 0.94);
     color: #15803d;
     border-color: transparent;
-}
-
-html.dark .pro-plan-tablist,
-body.dark-theme .pro-plan-tablist {
-    background: #1e293b;
-    border-color: #334155;
-}
-
-html.dark .pro-plan-tab-btn,
-body.dark-theme .pro-plan-tab-btn {
-    color: #cbd5e1;
-}
-
-html.dark .pro-plan-tab-btn[aria-selected="true"],
-body.dark-theme .pro-plan-tab-btn[aria-selected="true"] {
-    color: #ffffff;
 }
 
 @media (forced-colors: active) {

@@ -125,7 +125,14 @@ async function extractVideoKeyframesAsParts(file, maxFrames = MAX_FALLBACK_KEYFR
         throw new Error('Ambiente sem suporte a extração de quadros de vídeo.');
     }
 
+    if (!(file instanceof Blob)) {
+        throw new Error('Arquivo de vídeo inválido.');
+    }
+
     const objectUrl = URL.createObjectURL(file);
+    if (typeof objectUrl !== 'string' || !objectUrl.startsWith('blob:')) {
+        throw new Error('Falha ao criar URL local para o vídeo.');
+    }
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;

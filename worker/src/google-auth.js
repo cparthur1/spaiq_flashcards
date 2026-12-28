@@ -141,6 +141,9 @@ async function getGoogleJwks(forceRefresh = false) {
  */
 export async function verifyFirebaseIdToken(token, projectId) {
   if (!token || typeof token !== 'string') throw new Error('Token ausente');
+  if (!token || typeof token !== 'string' || token.length > 8192) {
+    throw new Error('Formato JWT inválido');
+  }
   const parts = token.split('.');
   if (parts.length !== 3) throw new Error('Formato JWT inválido');
 
@@ -163,7 +166,10 @@ export async function verifyFirebaseIdToken(token, projectId) {
     throw new Error('Key ID (kid) do JWT inválido');
   }
 
-  // Verify cryptographic signature first using cached or fetched JWK
+  // Verify cryptographic signature first using cached or fetched JWK (respecting jwksExpiry)
+  if (Date.now() >= jwksExpiry) {
+    await getGoogleJwks(false);
+  }
   let cryptoKey = cachedPublicCryptoKeys.get(header.kid);
   if (!cryptoKey) {
     let jwks = await getGoogleJwks(false);
@@ -352,7 +358,7 @@ export async function setFirebaseUserProClaim(serviceAccountConfig, uid, isPro =
   const accessToken = await getGoogleAdminAccessToken(serviceAccountConfig);
   const projectId = serviceAccountConfig.project_id;
 
-  const url = `https://identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts:update`;
+  const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:update`;
   const res = await fetchWithTimeout(url, {
     method: 'POST',
     headers: {
@@ -381,7 +387,7 @@ export async function getFirebaseUserByEmail(serviceAccountConfig, email) {
   const accessToken = await getGoogleAdminAccessToken(serviceAccountConfig);
   const projectId = serviceAccountConfig.project_id;
 
-  const url = `https://identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts:lookup`;
+  const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:lookup`;
   const res = await fetchWithTimeout(url, {
     method: 'POST',
     headers: {
@@ -418,7 +424,7 @@ export async function getFirebaseUserByUid(serviceAccountConfig, uid) {
   const accessToken = await getGoogleAdminAccessToken(serviceAccountConfig);
   const projectId = serviceAccountConfig.project_id;
 
-  const url = `https://identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts:lookup`;
+  const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:lookup`;
   const res = await fetchWithTimeout(url, {
     method: 'POST',
     headers: {
@@ -455,7 +461,7 @@ export async function deleteFirebaseUser(serviceAccountConfig, uid) {
   const accessToken = await getGoogleAdminAccessToken(serviceAccountConfig);
   const projectId = serviceAccountConfig.project_id;
 
-  const url = `https://identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts:delete`;
+  const url = `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:delete`;
   const res = await fetchWithTimeout(url, {
     method: 'POST',
     headers: {

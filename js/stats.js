@@ -6,7 +6,7 @@ import {
     isDeckCategorized,
     getCardSignature
 } from './stats-ai.js';
-import { escapeHtml, NOTEBOOK_STORAGE_KEY, encodeStoragePayload } from './utils.js';
+import { escapeHtml, safeJsonParse, safeLocalStorageSet, NOTEBOOK_STORAGE_KEY, encodeStoragePayload } from './utils.js';
 import { getDailyStreak, getHeatmapActivityMap, getTodayDateString } from './engine/notebook-scheduler.js';
 import { initExploreModal, openProModal, isUserPro } from './explore-modal.js';
 import { syncSlotsToCloud } from './slot-manager.js';
@@ -417,6 +417,7 @@ function renderPerformanceByType(sess) {
         'open_double': { name: t('card_type_open_double'), icon: 'bolt', color: 'bg-amber-500' },
         'fill': { name: t('card_type_fill'), icon: 'draw', color: 'bg-teal-500' },
         'multiple_choice': { name: t('card_type_mc'), icon: 'checklist', color: 'bg-cyan-500' },
+        'select_all': { name: t('card_type_select_all'), icon: 'done_all', color: 'bg-blue-600' },
         'anki': { name: t('card_type_anki'), icon: 'psychology', color: 'bg-indigo-500' },
         'flowchart': { name: t('card_type_flowchart'), icon: 'account_tree', color: 'bg-sky-500' },
         'image_arrows': { name: t('card_type_image_arrows'), icon: 'image', color: 'bg-emerald-500' },
@@ -426,26 +427,47 @@ function renderPerformanceByType(sess) {
     let hasAnyData = false;
 
     Object.keys(typeLabels).forEach(key => {
-        const item = byType[key] || { total: 0, correct: 0 };
-        if (item.total > 0) {
+        const item = Object.hasOwn(byType, key) ? byType[key] : null;
+        const total = Math.max(0, Number(item?.total) || 0);
+        const correct = Math.max(0, Math.min(total, Number(item?.correct) || 0));
+        if (total > 0) {
             hasAnyData = true;
-            const pct = Math.round((item.correct / item.total) * 100);
+            const pct = Math.min(100, Math.max(0, Math.round((correct / total) * 100)));
             const info = typeLabels[key];
 
             const row = document.createElement('div');
             row.className = 'space-y-1.5';
-            row.innerHTML = `
-                <div class="flex items-center justify-between text-xs">
-                    <span class="font-medium text-gray-700 flex items-center gap-1.5">
-                        <span class="material-symbols-rounded text-sm">${info.icon}</span>
-                        <span>${info.name}</span>
-                    </span>
-                    <span class="font-bold text-gray-900">${pct}% <span class="text-gray-400 font-normal">(${item.correct}/${item.total})</span></span>
-                </div>
-                <div class="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
-                    <div class="${info.color} h-full rounded-full transition-all duration-500" style="width: ${pct}%"></div>
-                </div>
-            `;
+
+            const header = document.createElement('div');
+            header.className = 'flex items-center justify-between text-xs';
+
+            const left = document.createElement('span');
+            left.className = 'font-medium text-gray-700 flex items-center gap-1.5';
+            const iconSpan = document.createElement('span');
+            iconSpan.className = 'material-symbols-rounded text-sm';
+            iconSpan.textContent = info.icon;
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = info.name;
+            left.append(iconSpan, nameSpan);
+
+            const right = document.createElement('span');
+            right.className = 'font-bold text-gray-900';
+            right.append(document.createTextNode(`${pct}% `));
+            const ratioSpan = document.createElement('span');
+            ratioSpan.className = 'text-gray-400 font-normal';
+            ratioSpan.textContent = `(${correct}/${total})`;
+            right.appendChild(ratioSpan);
+
+            header.append(left, right);
+
+            const barTrack = document.createElement('div');
+            barTrack.className = 'w-full bg-gray-100 h-2 rounded-full overflow-hidden';
+            const barFill = document.createElement('div');
+            barFill.className = `${info.color} h-full rounded-full transition-all duration-500`;
+            barFill.style.width = `${pct}%`;
+            barTrack.appendChild(barFill);
+
+            row.append(header, barTrack);
             byTypeContainer.appendChild(row);
         }
     });
@@ -1486,12 +1508,18 @@ function renderHistory(statsData) {
     alltimeAccuracy.textContent = `${histAcc}%`;
 
     if (alltimeBestStreak) {
-        const bestStreak = statsData.allTime ? statsData.allTime.bestStreakAllTime || 0 : 0;
+        const bestStreak = Math.max(0, Number(statsData.allTime?.bestStreakAllTime) || 0);
         const valElem = document.getElementById('alltime-best-streak-val');
         if (valElem) {
-            valElem.textContent = bestStreak;
+            valElem.textContent = String(bestStreak);
         } else {
-            alltimeBestStreak.innerHTML = `<span class="material-symbols-rounded text-xl text-amber-500 select-none">local_fire_department</span> <span>${bestStreak}</span>`;
+            alltimeBestStreak.textContent = '';
+            const fireIcon = document.createElement('span');
+            fireIcon.className = 'material-symbols-rounded text-xl text-amber-500 select-none';
+            fireIcon.textContent = 'local_fire_department';
+            const countSpan = document.createElement('span');
+            countSpan.textContent = String(bestStreak);
+            alltimeBestStreak.append(fireIcon, document.createTextNode(' '), countSpan);
         }
     }
 
@@ -1783,7 +1811,7 @@ function addCardToNotebook(card) {
         return copy;
     };
 
-    let notebookState = JSON.parse(localStorage.getItem(NOTEBOOK_STORAGE_KEY)) || {
+    let notebookState = safeJsonParse(localStorage.getItem(NOTEBOOK_STORAGE_KEY), null) || {
         allQuestions: [], questionsPool: [], score: 0, deckTitle: 'Caderno'
     };
 
@@ -1795,7 +1823,7 @@ function addCardToNotebook(card) {
         notebookState.allQuestions = (notebookState.allQuestions || []).map(sanitizeCard);
         notebookState.questionsPool = (notebookState.questionsPool || []).map(sanitizeCard);
         notebookState.updatedAt = Date.now();
-        localStorage.setItem(NOTEBOOK_STORAGE_KEY, encodeStoragePayload(notebookState));
+        safeLocalStorageSet(NOTEBOOK_STORAGE_KEY, encodeStoragePayload(notebookState));
         syncSlotsToCloud();
         showStatsPill(t('card_added_toast'), true);
     } else {
@@ -1825,7 +1853,7 @@ addAllToNotebookBtn?.addEventListener('click', () => {
     validEntries.sort((a, b) => (b[1].incorrectCount || 0) - (a[1].incorrectCount || 0));
     const top20Entries = validEntries.slice(0, 20);
 
-    let notebookState = JSON.parse(localStorage.getItem(NOTEBOOK_STORAGE_KEY)) || {
+    let notebookState = safeJsonParse(localStorage.getItem(NOTEBOOK_STORAGE_KEY), null) || {
         allQuestions: [], questionsPool: [], score: 0, deckTitle: 'Caderno'
     };
     let addedCount = 0;
@@ -1838,7 +1866,7 @@ addAllToNotebookBtn?.addEventListener('click', () => {
     });
     if (addedCount > 0) {
         notebookState.updatedAt = Date.now();
-        localStorage.setItem(NOTEBOOK_STORAGE_KEY, encodeStoragePayload(notebookState));
+        safeLocalStorageSet(NOTEBOOK_STORAGE_KEY, encodeStoragePayload(notebookState));
         syncSlotsToCloud();
     }
 
@@ -1863,6 +1891,7 @@ exportStatsBtn?.addEventListener('click', () => {
     a.href = encodeURI(url);
     a.download = `flashcards_estatisticas_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     showStatsPill(t('report_exported_success'), true);
 });
 

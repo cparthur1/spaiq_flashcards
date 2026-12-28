@@ -155,11 +155,11 @@ function showBaseDialog({
 
         const form = document.createElement('form');
         form.method = 'dialog';
-        form.className = 'flex flex-col';
+        form.className = 'flex flex-col max-h-[inherit]';
 
         // Content area
         const body = document.createElement('div');
-        body.className = 'p-6 pb-4 flex flex-col gap-3.5';
+        body.className = 'p-6 pb-4 flex flex-col gap-3.5 overflow-y-auto min-h-0';
 
         const headerRow = document.createElement('div');
         headerRow.className = 'flex items-start gap-3.5';
@@ -175,7 +175,7 @@ function showBaseDialog({
         const textWrap = document.createElement('div');
         textWrap.className = 'min-w-0 flex-1 pt-0.5 text-left';
 
-        const heading = document.createElement('h1');
+        const heading = document.createElement('h2');
         heading.id = titleId;
         heading.className = 'text-base sm:text-lg font-extrabold text-[var(--md-sys-color-on-surface)] leading-snug tracking-tight';
         heading.textContent = resolvedTitle;
@@ -195,6 +195,7 @@ function showBaseDialog({
         if (mode === 'prompt') {
             promptInput = document.createElement('input');
             promptInput.type = 'text';
+            promptInput.setAttribute('aria-label', resolvedTitle);
             promptInput.value = String(defaultValue ?? '');
             promptInput.placeholder = placeholder || t('dialog_input_placeholder');
             promptInput.autocomplete = 'off';

@@ -68,7 +68,7 @@ export async function ensureQRCode() {
 export async function ensureHtml5Qrcode() {
     if (typeof Html5Qrcode !== 'undefined') return window.Html5Qrcode;
     await loadScript(
-        'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js',
+        'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js',
         'sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+'
     );
     return window.Html5Qrcode;

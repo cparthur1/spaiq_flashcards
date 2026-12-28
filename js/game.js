@@ -1,4 +1,4 @@
-import { normalizeString, calculateSimilarity, shuffleArray, ROUTES, renderMathAndMarkdown, sanitizeHtml, generateSecureId, stripHtml, escapeHtml, sanitizeImageUrl, safeJsonParse, parseDeckBackupPayload, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openWithMotion, closeWithMotion, openModalWithMotion, closeModalWithMotion, triggerSpringPop, buildGoogleProChipHtml } from './utils.js';
+import { normalizeString, calculateSimilarity, shuffleArray, ROUTES, renderMathAndMarkdown, sanitizeHtml, generateSecureId, stripHtml, escapeHtml, sanitizeImageUrl, safeJsonParse, safeLocalStorageSet, parseDeckBackupPayload, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openWithMotion, closeWithMotion, openModalWithMotion, closeModalWithMotion, triggerSpringPop, buildGoogleProChipHtml } from './utils.js';
 import { mountChartsInContainer, openChartBuilderDialog } from './chart-renderer.js';
 import { isPlayableCard, calculateThinkingGap, calculateProportionalStepGap, recordNormalCardOutcome, revertNormalCardErrorOnAiCorrection, resetCardForNewSession, selectNextCard, isLeechCard, shouldGraduateCard, formatTimeDisplay, getCardTopic } from './engine/scheduler.js';
 import { getDailyStreak, recordDailyCardAnswered, inferNotebookQuality, calculateNotebookNextSchedule, selectNextNotebookCard, getNotebookDueCounts, isDifficultCard, getTodayDateString, recordNotebookGoalBeaten, getNotebookDailyGoal, getNotebookSchedulerMode, setNotebookSchedulerMode } from './engine/notebook-scheduler.js';
@@ -494,8 +494,8 @@ function openZoomForCard(url, crop = null, arrows = [], { showNumbers = false } 
             maxHClass: 'max-h-[85vh]',
             zoomable: false
         });
-    } else if (zoomedImage) {
-        zoomedImage.src = safeUrl;
+    } else if (zoomedImage instanceof HTMLImageElement) {
+        zoomedImage.setAttribute('src', safeUrl);
     }
     openModalWithMotion(imageZoomModal);
 }
@@ -535,7 +535,7 @@ function showNotificationPill(message, iconName, isWarning = false) {
 }
 
 // --- TROPHY NOTIFICATIONS (CADERNO & MISTURA DE BARALHOS) ---
-let mixDeckStatsTracker = {};
+const mixDeckStatsTracker = new Map();
 
 function getTrophyAssetUrl(path) {
     const isSubdir = window.location.pathname.includes('/pages/');
@@ -633,8 +633,8 @@ function checkDeckTrophiesInMix(card, isCorrect, isCorrection = false) {
     const deckName = getCardDeckName(card);
     if (!deckName) return;
 
-    if (!mixDeckStatsTracker[deckName]) {
-        mixDeckStatsTracker[deckName] = {
+    if (!mixDeckStatsTracker.has(deckName)) {
+        mixDeckStatsTracker.set(deckName, {
             totalAnswered: 0,
             correctCount: 0,
             uniqueCardsAnswered: new Set(),
@@ -644,10 +644,10 @@ function checkDeckTrophiesInMix(card, isCorrect, isCorrection = false) {
                 ouro: false,
                 platina: false
             }
-        };
+        });
     }
 
-    const stats = mixDeckStatsTracker[deckName];
+    const stats = mixDeckStatsTracker.get(deckName);
     if (!isCorrection) {
         stats.totalAnswered += 1;
         if (isCorrect) stats.correctCount += 1;
@@ -701,7 +701,7 @@ function checkDeckTrophiesInMix(card, isCorrect, isCorrection = false) {
 function recordMixDeckAiCorrection(card) {
     if (!card) return;
     const deckName = getCardDeckName(card);
-    const stats = mixDeckStatsTracker[deckName];
+    const stats = mixDeckStatsTracker.get(deckName);
     if (stats) {
         stats.correctCount = Math.min(stats.totalAnswered, stats.correctCount + 1);
         checkDeckTrophiesInMix(card, true, true);
@@ -3404,7 +3404,7 @@ function hideDeckCompletionScreen() {
 
 function restartDeckSession() {
     hideDeckCompletionScreen();
-    mixDeckStatsTracker = {};
+    mixDeckStatsTracker.clear();
     clearBalls();
     cleanShockwaveContainer();
     score = 0;
@@ -7529,13 +7529,14 @@ function persistHighlightedContent(targetField, targetContainer = null) {
         const bodyElem = document.getElementById('question-body-text');
         if (bodyElem?.querySelector('.katex, .fill-blank-input')) return;
         const descHtml = bodyElem ? bodyElem.innerHTML : questionText.innerHTML;
-        currentQuestion.description = descHtml;
+        currentQuestion.description = sanitizeHtml(descHtml);
     } else if (targetField === 'answer') {
         const answerSource = targetContainer || ankiAnswerText;
         if (!answerSource || answerSource.querySelector('.katex')) return;
-        currentQuestion.answer = answerSource.innerHTML;
+        const safeAnswerHtml = sanitizeHtml(answerSource.innerHTML);
+        currentQuestion.answer = safeAnswerHtml;
         if (ankiAnswerText && answerSource !== ankiAnswerText) {
-            ankiAnswerText.innerHTML = currentQuestion.answer;
+            ankiAnswerText.innerHTML = safeAnswerHtml;
         }
     }
 
@@ -7563,7 +7564,7 @@ function persistHighlightedContent(targetField, targetContainer = null) {
             syncArray(normalData.questionsPool);
             normalData.allQuestions = (normalData.allQuestions || []).map(sanitizeCardForStorage);
             normalData.questionsPool = (normalData.questionsPool || []).map(sanitizeCardForStorage);
-            localStorage.setItem('flashcardsSave', encodeStoragePayload(normalData));
+            safeLocalStorageSet('flashcardsSave', encodeStoragePayload(normalData));
         }
     } else {
         // If normal mode, also sync to notebook if present
@@ -7583,7 +7584,7 @@ function persistHighlightedContent(targetField, targetContainer = null) {
             notebookData.allQuestions = (notebookData.allQuestions || []).map(sanitizeCardForStorage);
             notebookData.questionsPool = (notebookData.questionsPool || []).map(sanitizeCardForStorage);
             notebookData.updatedAt = Date.now();
-            localStorage.setItem(NOTEBOOK_STORAGE_KEY, encodeStoragePayload(notebookData));
+            safeLocalStorageSet(NOTEBOOK_STORAGE_KEY, encodeStoragePayload(notebookData));
         }
     }
 
@@ -10516,7 +10517,7 @@ function toggleBookmark() {
             findAndUnbookmark(normalData.questionsPool);
             normalData.allQuestions = (normalData.allQuestions || []).map(sanitizeCardForStorage);
             normalData.questionsPool = (normalData.questionsPool || []).map(sanitizeCardForStorage);
-            localStorage.setItem('flashcardsSave', encodeStoragePayload(normalData));
+            safeLocalStorageSet('flashcardsSave', encodeStoragePayload(normalData));
         }
 
         // Also update the active session's in-memory references if we are in normal mode
@@ -10562,7 +10563,7 @@ function toggleBookmark() {
             findAndBookmark(normalData.questionsPool);
             normalData.allQuestions = (normalData.allQuestions || []).map(sanitizeCardForStorage);
             normalData.questionsPool = (normalData.questionsPool || []).map(sanitizeCardForStorage);
-            localStorage.setItem('flashcardsSave', encodeStoragePayload(normalData));
+            safeLocalStorageSet('flashcardsSave', encodeStoragePayload(normalData));
         }
 
         // Also update current session's in-memory reference
@@ -10891,7 +10892,7 @@ function updateMenuButtonsForActiveMode() {
 function switchActiveMode(newMode) {
     saveGameState();
     archiveCurrentSession(false);
-    mixDeckStatsTracker = {};
+    mixDeckStatsTracker.clear();
 
     activeMode = newMode;
     localStorage.setItem('flashcardsActiveMode', newMode);

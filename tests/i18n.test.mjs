@@ -45,6 +45,31 @@ test('every static t() key used across frontend JS exists in both locales', () =
     assert.deepEqual(missing, []);
 });
 
+test('every HTML data-i18n* key exists and no translation value is empty', () => {
+    const ptKeys = new Set(Object.keys(TRANSLATIONS['pt-BR']));
+    const enKeys = new Set(Object.keys(TRANSLATIONS['en-US']));
+
+    for (const loc of ['pt-BR', 'en-US']) {
+        const emptyKeys = Object.entries(TRANSLATIONS[loc])
+            .filter(([, val]) => typeof val !== 'string' || val.trim().length === 0)
+            .map(([k]) => `${loc}.${k}`);
+        assert.deepEqual(emptyKeys, []);
+    }
+
+    const htmlFiles = ['index.html', ...fs.readdirSync('pages').filter(f => f.endsWith('.html')).map(f => `pages/${f}`)];
+    const missingHtmlKeys = [];
+    for (const file of htmlFiles) {
+        const html = fs.readFileSync(file, 'utf8');
+        for (const match of html.matchAll(/data-i18n(?:-[a-z-]+)?="([a-zA-Z0-9_]+)"/g)) {
+            const key = match[1];
+            if (!ptKeys.has(key) || !enKeys.has(key)) {
+                missingHtmlKeys.push(`${key} (${file})`);
+            }
+        }
+    }
+    assert.deepEqual(missingHtmlKeys, []);
+});
+
 test('i18n contains no internal AI model SKU leaks and interpolates cards_remaining cleanly', () => {
     for (const loc of ['pt-BR', 'en-US']) {
         for (const [k, val] of Object.entries(TRANSLATIONS[loc])) {

@@ -1,4 +1,4 @@
-import { sanitizeChatHistory, renderMathAndMarkdown, stripHtml, escapeHtml, sanitizeImageUrl, compressImageFile, generateSecureId, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openModalWithMotion, closeModalWithMotion } from './utils.js';
+import { sanitizeChatHistory, renderMathAndMarkdown, stripHtml, escapeHtml, sanitizeImageUrl, safeJsonParse, safeLocalStorageSet, compressImageFile, generateSecureId, NOTEBOOK_STORAGE_KEY, encodeStoragePayload, openModalWithMotion, closeModalWithMotion } from './utils.js';
 import { mountChartsInContainer, openChartBuilderDialog } from './chart-renderer.js';
 import { isVideoFile, processVideoForGemini, VIDEO_EXTENSIONS } from './video-processor.js';
 import { initExploreModal, openProModal, openExtraDeckModal, isUserPro, getUserProStatus, refreshUserProStatus } from './explore-modal.js';
@@ -497,38 +497,59 @@ function syncCurrentDeckToSlotAndCloud() {
 
     const isExam = currentEditingMode === 'exam';
     const now = Date.now();
+    const existingSavedState = isExam
+        ? (currentEditingExamData || safeJsonParse(localStorage.getItem('flashcardsExam'), null))
+        : safeJsonParse(localStorage.getItem('flashcardsSave'), null);
+
+    // Preserve active study progress (score, currentStreak, remaining pool) when editing an existing deck
+    const sanitizedAllQuestions = deckCards.map(c => {
+        const sc = sanitizeCard(c);
+        if (isFreeTrial && sc && typeof sc === 'object') {
+            sc.isFreeAiTrial = true;
+        }
+        return sc;
+    });
+    const sanitizedPlayable = playableCards.map(sanitizeCard);
+    let reconciledPool = sanitizedPlayable;
+    if (
+        existingSavedState &&
+        Array.isArray(existingSavedState.questionsPool) &&
+        Array.isArray(existingSavedState.allQuestions) &&
+        existingSavedState.allQuestions.length > 0 &&
+        existingSavedState.questionsPool.length < existingSavedState.allQuestions.length
+    ) {
+        const prevAllIds = new Set(existingSavedState.allQuestions.map(q => q?.id).filter(Boolean));
+        const prevPoolIds = new Set(existingSavedState.questionsPool.map(q => q?.id).filter(Boolean));
+        const keptOrAdded = sanitizedPlayable.filter(c => !c?.id || !prevAllIds.has(c.id) || prevPoolIds.has(c.id));
+        if (keptOrAdded.length > 0) {
+            reconciledPool = keptOrAdded;
+        }
+    }
 
     const gameState = {
         deckTitle: title,
-        questionsPool: playableCards.map(sanitizeCard),
-        allQuestions: deckCards.map(c => {
-            const sc = sanitizeCard(c);
-            if (isFreeTrial && sc && typeof sc === 'object') {
-                sc.isFreeAiTrial = true;
-            }
-            return sc;
-        }),
-        score: 0,
+        questionsPool: reconciledPool,
+        allQuestions: sanitizedAllQuestions,
+        score: Number.isFinite(Number(existingSavedState?.score)) ? Number(existingSavedState.score) : 0,
+        ...(Number.isFinite(Number(existingSavedState?.currentStreak)) ? { currentStreak: Number(existingSavedState.currentStreak) } : {}),
+        ...(Number.isFinite(Number(existingSavedState?.currentStep)) ? { currentStep: Number(existingSavedState.currentStep) } : {}),
         isFreeAiTrial: isFreeTrial,
         updatedAt: now
     };
 
     if (isExam) {
-        let existingExam = currentEditingExamData;
-        if (!existingExam) {
-            try { existingExam = JSON.parse(localStorage.getItem('flashcardsExam') || '{}'); } catch(e){}
-        }
+        const existingExam = existingSavedState || {};
         gameState.decks = existingExam?.decks || [];
         gameState.deckId = existingExam?.deckId || `exam_${now}`;
         gameState.isExam = true;
         gameState.mode = 'exam';
         currentEditingExamData = gameState;
 
-        localStorage.setItem('flashcardsExam', encodeStoragePayload(gameState));
-        localStorage.setItem('flashcardsActiveMode', 'exam');
+        safeLocalStorageSet('flashcardsExam', encodeStoragePayload(gameState));
+        safeLocalStorageSet('flashcardsActiveMode', 'exam');
     } else {
-        localStorage.setItem('flashcardsSave', encodeStoragePayload(gameState));
-        localStorage.setItem('flashcardsActiveMode', 'normal');
+        safeLocalStorageSet('flashcardsSave', encodeStoragePayload(gameState));
+        safeLocalStorageSet('flashcardsActiveMode', 'normal');
     }
 
     try {

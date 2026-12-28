@@ -3,9 +3,10 @@
 > Plataforma moderna, orientada a privacidade e potencializada por IA para estudo ativo, repetição espaçada e retenção de longo prazo.
 
 [![Acessar Webapp](https://img.shields.io/badge/Acessar-Webapp%20Online-2563eb?style=for-the-badge&logo=googlechrome&logoColor=white)](https://flashcards.camblu.org/)
+[![CI](https://github.com/cparthur1/spaiq_flashcards/actions/workflows/ci.yml/badge.svg)](https://github.com/cparthur1/spaiq_flashcards/actions/workflows/ci.yml)
 [![PWA Ready](https://img.shields.io/badge/PWA-Offline%20Ready-7c3aed?style=for-the-badge&logo=pwa&logoColor=white)](https://flashcards.camblu.org/)
-[![Powered by Gemini](https://img.shields.io/badge/AI-Google%20Gemini-4f46e5?style=for-the-badge&logo=google&logoColor=white)](https://aistudio.google.com/)
-[![Local First](https://img.shields.io/badge/Privacidade-100%25%20Local-10b981?style=for-the-badge&logo=databricks&logoColor=white)](https://flashcards.camblu.org/)
+[![Local First](https://img.shields.io/badge/Privacidade-Local%20First-10b981?style=for-the-badge&logo=databricks&logoColor=white)](https://flashcards.camblu.org/)
+[![Security Policy](https://img.shields.io/badge/Security-Policy-0f172a?style=for-the-badge&logo=github&logoColor=white)](./SECURITY.md)
 [![License: GPL v2](https://img.shields.io/badge/License-GPL%20v2-blue.svg?style=for-the-badge)](./LICENSE)
 [![DCO](https://img.shields.io/badge/DCO-Signed--off--by-green.svg?style=for-the-badge)](./DCO.txt)
 
@@ -71,7 +72,7 @@ O **Spaiq Flashcards** (ou simplesmente **Spaiq**) transforma materiais brutos (
 - **Linha do Tempo Invertida:** Exibe estritamente os **últimos 10 cartões respondidos**, com o mais recente posicionado na **extrema esquerda** com pulso indicador e tooltip detalhado.
 - **Diagnóstico Pedagógico:** Análise comparativa sessão a sessão (`+X% vs sessão anterior`) para identificar ganhos ou fadiga cognitiva.
 
-#### Categorização Semântica com Gemini Flash-Lite (Function Calling)
+#### Categorização Semântica com IA (Function Calling)
 - **Desempenho por Matérias Globais:** Agrupa todos os seus baralhos estudados em disciplinas gerais (ex.: *Medicina*, *Semiologia*, *Farmacologia*) e aponta em quais matérias seu aproveitamento é superior.
 - **Desempenho por Assuntos do Baralho:** Mapeia cada pergunta do baralho atual para um tópico conciso (ex.: *Valvopatias*, *Eletrocardiograma*, *Arritmias*) com barra de aproveitamento e badges de retenção.
 - **Prática Intercalada (Interleaving Effect):** O algoritmo organiza perguntas em blocos intercalados de matérias para maximizar a retenção neural a longo prazo.
@@ -127,14 +128,25 @@ O Spaiq foi projetado segundo diretrizes rigorosas:
 
 ---
 
-## Configuração da Chave da API do Gemini (Opcional & Grátis)
+## Arquitetura & Segurança
 
-Os recursos básicos de flashcards funcionam **100% offline**. Para habilitar a geração de baralhos, o chat tutor e a categorização por matérias no modo gratuito:
+Os recursos básicos de flashcards funcionam **100% offline** (Local-First). Todas as chamadas de IA, verificação de assinaturas Stripe e controle de cotas são processadas exclusivamente no backend serverless ([`worker/`](./worker)), mantendo chaves de API e credenciais fora do navegador.
 
-1. Obtenha uma chave gratuita no [Google AI Studio](https://aistudio.google.com/app/apikey).
-2. No menu do app, acesse **Configurações** -> **Inteligência Artificial**.
-3. Cole sua chave de API (`AIzaSy...`).
-4. Sua chave é guardada **apenas localmente no seu navegador** (`sessionStorage`/`localStorage`), garantindo total privacidade.
+```text
+┌──────────────────────────────┐        HTTPS / Firebase ID Token        ┌─────────────────────────────┐
+│  Frontend PWA (Vanilla ESM)  │ ──────────────────────────────────────► │ Cloudflare Worker (worker/) │
+│  index.html, pages/, js/     │ ◄────────────────────────────────────── │  AI Proxy · Stripe · Sync   │
+│  Service Worker (sw.js)      │                                         └──────────────┬──────────────┘
+└──────────────┬───────────────┘                                                        │
+               │ Firebase Auth + Firestore Rules (Pro Owner Only)                       ▼
+               └───────────────────────────────────────────────────────► ┌─────────────────────────────┐
+                                                                         │  Firebase / Cloud Firestore │
+                                                                         └─────────────────────────────┘
+```
+
+- **Política de Segurança:** Consulte [`SECURITY.md`](./SECURITY.md) para reporte privado de vulnerabilidades e detalhes de isolamento.
+- **Regras do Firestore:** Definidas em [`firestore.rules`](./firestore.rules) com isolamento por `ownerUid`, claims Pro verificadas e proteção de campos gerenciados pelo servidor.
+- **Documentação da API:** Consulte [`docs/API.md`](./docs/API.md) para endpoints de estatísticas e webhooks.
 
 ---
 
@@ -181,7 +193,7 @@ Você pode salvar e carregar seus próprios baralhos usando arquivos `.json`. O 
 - **Frontend Core:** HTML5 Semântico, Vanilla JavaScript moderno (ES Modules).
 - **Estilização:** Tailwind CSS + Material Design 3 Expressive ([`css/style.css`](css/style.css)).
 - **Backend Serverless:** Cloudflare Workers (JavaScript edge computing) e Google Cloud Firestore.
-- **Inteligência Artificial:** Google Generative AI SDK com chamadas estruturadas de Function Calling (`gemini-flash-lite-latest`).
+- **Inteligência Artificial:** Proxy serverless em Cloudflare Workers com streaming SSE e *Function Calling* estruturado.
 - **Renderização Científica:** [KaTeX](https://katex.org/) (fórmulas matemáticas) e [Marked.js](https://marked.js.org/) (Markdown).
 - **Sincronização & QR:** [LZ-String](https://pieroxy.net/blog/pages/lz-string/index.html) e [html5-qrcode](https://github.com/mebjas/html5-qrcode).
 - **Pagamentos:** Stripe (Elements & Webhooks serverless).
@@ -201,21 +213,55 @@ Compatível com instalação como PWA para funcionamento offline.
 
 ## Como Executar Localmente
 
-Como o projeto é 100% estático no cliente e sem dependências de compilação complexas, basta servi-lo com qualquer servidor web HTTP:
+### Pré-requisitos
+- **Node.js 20.6+** (recomendado **Node.js 22 LTS**, conforme `.github/workflows/ci.yml`)
+- **Python 3** (opcional, para servidor HTTP estático rápido)
 
+### 1. Clonar e instalar dependências
 ```bash
-# Clone o repositório
-git clone https://github.com/cparthur1/Flashcards.git
-cd Flashcards
+git clone https://github.com/cparthur1/spaiq_flashcards.git
+cd spaiq_flashcards
 
-# Inicie um servidor estático simples (exemplo com Python 3)
-python3 -m http.server 8000
-
-# Ou use Node.js
-npx serve .
+# Dependências do frontend (Tailwind CSS) e backend (Cloudflare Worker)
+npm ci
+npm --prefix worker ci
 ```
 
-Abra `http://localhost:8000` no seu navegador favorito.
+### 2. Iniciar o frontend localmente
+```bash
+# Opção A: Python 3
+python3 -m http.server 8000
+
+# Opção B: Node.js
+npx serve .
+```
+Abra `http://localhost:8000` no navegador.
+
+### 3. Build de CSS, Lint e Testes
+```bash
+# Recompilar Tailwind CSS (após alterar classes ou css/tailwind-input.css)
+npm run build:css
+
+# Verificar lint JavaScript
+npm run lint
+
+# Executar toda a suíte de testes (frontend + worker)
+npm test
+```
+
+### 4. Backend Cloudflare Worker (Opcional)
+```bash
+cd worker
+cp .dev.vars.example .dev.vars
+# Preencha as variáveis de ambiente locais em worker/.dev.vars
+npm run dev
+```
+
+### Documentação Adicional
+- [`docs/API.md`](./docs/API.md) — Especificação da API REST de estatísticas e webhooks.
+- [`SECURITY.md`](./SECURITY.md) — Política de segurança e divulgação responsável.
+- [`CONTRIBUTING.md`](./CONTRIBUTING.md) — Guia de contribuição, DCO, SPDX e fluxo de PRs.
+- [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md) — Licenças de bibliotecas vendored e CDN.
 
 ---
 

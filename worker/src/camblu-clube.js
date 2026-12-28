@@ -7,6 +7,7 @@
 export const DEFAULT_CAMBLU_CLUBE_API_URL = 'https://southamerica-east1-camblu.cloudfunctions.net/api/api/clube/status';
 export const CAMBLU_MIN_PRO_TIER_CODE = 2;
 export const CAMBLU_CACHE_TTL_MS = 5 * 60 * 1000;
+export const CAMBLU_MAX_OFFLINE_GRACE_MS = 24 * 60 * 60 * 1000;
 
 export const CAMBLU_TIER_CODE_MAP = {
   none: 0,
@@ -141,7 +142,10 @@ export function getCachedCambluClubeStatus(userDoc, nowMs = Date.now()) {
     validUntil: cachedRaw.validUntil
   }, nowMs);
 
-  const validNotExpired = parsed.isEligiblePro;
+  const withinOfflineGrace = !Number.isFinite(checkedAtMs)
+    ? Boolean(cachedRaw.validUntil)
+    : (nowMs - checkedAtMs) < CAMBLU_MAX_OFFLINE_GRACE_MS;
+  const validNotExpired = parsed.isEligiblePro && (Boolean(cachedRaw.validUntil) || withinOfflineGrace);
 
   return {
     fresh,
@@ -202,7 +206,7 @@ export async function resolveUserEntitlement({
       updatedAt: nowIso
     };
     if ((refreshLive || syncClaim) && serviceAccount && uid) {
-      if ((refreshLive || syncClaim) && setProClaimFn && !user?.pro) {
+      if (setProClaimFn && !user?.pro) {
         if (refreshLive) {
           await setProClaimFn(serviceAccount, uid, true).catch(() => {});
         } else {
@@ -249,9 +253,7 @@ export async function resolveUserEntitlement({
     !isOneTimePlan &&
     existingSub?.provider !== 'camblu_clube' &&
     existingSub?.provider !== 'whitelist' &&
-    existingSub?.status !== 'canceled' &&
-    existingSub?.status !== 'inactive' &&
-    existingSub?.status !== 'expired'
+    !['canceled', 'inactive', 'expired', 'past_due', 'unpaid', 'incomplete', 'incomplete_expired', 'refunded', 'disputed'].includes(existingSub?.status)
   );
 
   let stripeActive = hasStripeDoc || hasLegacyClaim;

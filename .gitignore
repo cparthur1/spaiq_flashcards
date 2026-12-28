@@ -1,9 +1,14 @@
 .dev_server.py
 node_modules/
 .wrangler/
+.firebase/
 __pycache__/
+.env
+.env.*
+!.env.example
 .dev.vars
 .dev.vars.*
 *.local
 dev_guidelines/Trace-*.json
 dev_guidelines/console log.txt
+docs/temp_render.html

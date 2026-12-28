@@ -1,12 +1,14 @@
 {
+  "id": "/",
   "name": "Flashcards de Estudo",
   "short_name": "Flashcards",
   "description": "Um webapp simples para carregar e estudar seus próprios baralhos de flashcards no formato .json.",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#f8fafc",
   "theme_color": "#3b82f7",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "icons": [
     {
       "src": "assets/img/icon-192.png",
@@ -34,4 +36,3 @@
     }
   ]
 }
-

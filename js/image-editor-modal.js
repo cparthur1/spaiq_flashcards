@@ -318,7 +318,7 @@ export function renderAnnotatedImage({
     if (oldWrap) oldWrap.remove();
 
     // Fast-path: plain unannotated image with a dedicated existing <img> element
-    if (!isAnnotated && imgElem) {
+    if (!isAnnotated && imgElem instanceof HTMLImageElement) {
         imgElem.referrerPolicy = 'no-referrer';
         imgElem.alt = alt;
         if (zoomable) {
@@ -389,13 +389,13 @@ export function renderAnnotatedImage({
         if (!isAnnotated) {
             // Unannotated without imgElem: ensure plain img element is created
             let img = container.querySelector('img:not(.annotated-image-wrapper img)');
-            if (!img) {
+            if (!(img instanceof HTMLImageElement)) {
                 img = document.createElement('img');
                 img.className = `w-auto ${maxHClass} rounded-2xl shadow-md border border-[var(--md-sys-color-outline-variant,#e2e8f0)] object-contain select-none`;
                 container.appendChild(img);
             }
             img.referrerPolicy = 'no-referrer';
-            img.src = safeUrl;
+            img.setAttribute('src', safeUrl);
             img.alt = alt;
             img.classList.remove('hidden', 'opacity-0');
             img.classList.add('opacity-100');
@@ -440,7 +440,7 @@ export function renderAnnotatedImage({
         // 2. Inner image offset & scaled to display only cropped frame
         const innerImg = document.createElement('img');
         innerImg.referrerPolicy = 'no-referrer';
-        innerImg.src = safeUrl;
+        innerImg.setAttribute('src', safeUrl);
         innerImg.alt = alt;
         innerImg.className = 'absolute max-w-none max-h-none select-none pointer-events-none';
         innerImg.style.width = `${(100 / effectiveCrop.width) * 100}%`;

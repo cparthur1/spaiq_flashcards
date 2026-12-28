@@ -86,11 +86,12 @@ For more details on copyright documentation across different file types, refer t
 Before starting major work or architecture refactoring, open an issue to discuss your proposal. For small bug fixes or documentation improvements, you can proceed directly to a PR.
 
 ### Step 2: Fork and Clone
-1. Fork the repository on GitHub: `https://github.com/cparthur1/Flashcards`
+1. Fork the repository on GitHub: `https://github.com/cparthur1/spaiq_flashcards`
 2. Clone your fork locally:
    ```bash
-   git clone https://github.com/<your-username>/Flashcards.git
-   cd Flashcards
+   git clone https://github.com/<your-username>/spaiq_flashcards.git
+   cd spaiq_flashcards
+   npm ci && npm --prefix worker ci
    ```
 3. Create a descriptive feature branch:
    ```bash
@@ -98,13 +99,23 @@ Before starting major work or architecture refactoring, open an issue to discuss
    ```
 
 ### Step 3: Develop & Test
-- Follow the visual rules in [`dev_guidelines/DESIGN_LANGUAGE.md`](./dev_guidelines/DESIGN_LANGUAGE.md) (Material Design 3 / Material You).
+- Follow the visual rules in [`dev_guidelines/DESIGN_LANGUAGE.md`](./dev_guidelines/DESIGN_LANGUAGE.md) (Material Design 3 Expressive).
 - Follow the game loop and state management rules in [`dev_guidelines/GAME_ARCHITECTURE_AND_RULES.md`](./dev_guidelines/GAME_ARCHITECTURE_AND_RULES.md).
-- Test locally using a simple HTTP server:
+- Rebuild Tailwind CSS when modifying utility classes or `css/tailwind-input.css`:
+  ```bash
+  npm run build:css
+  ```
+- Run syntax/lint checks and the full automated test suite (Node.js 20.6+ / recommended 22 LTS):
+  ```bash
+  npm run lint
+  npm test
+  ```
+- Test locally using an HTTP server:
   ```bash
   python3 -m http.server 8000
   ```
-- Verify that your changes work offline and do not break the PWA Service Worker (`sw.js`).
+- Verify that your changes work offline, keep `pt-BR` and `en-US` in parity in `js/i18n.js`, and do not break the PWA Service Worker (`sw.js`).
+- For security-sensitive changes (`worker/`, `firestore.rules`, `firebase.json`, sanitization), review [`SECURITY.md`](./SECURITY.md) before opening a PR.
 
 ### Step 4: Commit with DCO Sign-off
 Write clear, imperative commit messages and remember the `-s` flag:
@@ -119,7 +130,7 @@ git commit -s -m "fix(gemini): handle network timeout during streaming card gene
    ```bash
    git push origin feature/audio-pronunciation
    ```
-2. Open a Pull Request against the `main` branch of `cparthur1/Flashcards`.
+2. Open a Pull Request against the `main` branch of `cparthur1/spaiq_flashcards`.
 3. Fill out the PR description with:
    - Summary of changes
    - Motivation & context

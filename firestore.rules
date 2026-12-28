@@ -6,9 +6,9 @@ rules_version = '2';
 //
 // Collection: /shares/{shareSlug}
 //   - Flashcards shared decks (shareSlug does NOT start with 'gorit-'):
-//       Publicly readable by link; client-writable with schema validation; hard deletes forbidden.
-//       Fields: shareSlug (string), title (string <= 500), cardCount (number 0..10000),
-//               deckData (map), deleted (bool), deletedAt (number), updatedAt (number), createdAt (number)
+//       Publicly readable by link; client-writable by verified Google owner with schema validation; hard deletes forbidden.
+//       Fields: shareSlug (string 1..128), ownerUid (string == auth.uid, immutable), title (string <= 500), cardCount (number 0..10000),
+//               deckData (map), deleted (bool), deletedAt (number or null), updatedAt (number), createdAt (number, immutable)
 //   - Gorit shared subjects (shareSlug matches '^gorit-[a-z0-9-]+$'):
 //       Publicly readable by link; create/update restricted to verified Google Auth owner.
 //       Fields: type ('gorit_subject'), shareSlug (string <= 100), title (string 1..500),
@@ -24,8 +24,10 @@ rules_version = '2';
 //   - Private user sync document (Pro Google owner only; server Admin SDK manages billing/quota/email).
 //   - Protected server-only fields: email, subscription, cambluClube, pro, extraGenerations,
 //     monthlyGenerationsUsed, quotaLastResetMonth, freeAiDeckUsed, freeAiDeckUsedAt,
-//     paidSessionIds, apiKey, apiKeyCreatedAt, apiKeyLastUsedAt,
-//     dailyGoalWebhookUrl, dailyGoalWebhookLastTriggeredAt, dailyGoalWebhookLastTriggeredDate
+//     paidSessionIds, pendingCheckoutSessionId, pendingCheckoutPlan, pendingCheckoutUpdatedAt,
+//     apiKey, apiKeyHash, apiKeyCreatedAt, apiKeyLastUsedAt,
+//     dailyGoalWebhookUrl, dailyGoalWebhookLastTriggeredAt, dailyGoalWebhookLastTriggeredDate,
+//     updatedAt
 //   - Client-writable sync fields: deckSlots, notebookSlot, settings, dailyStreak,
 //     activeMode, lastSyncedAt, lastClientSyncId, gorit (+ legacy deleteField() cleanup of stats, slots, notebookData)
 //
@@ -39,6 +41,9 @@ rules_version = '2';
 //
 // Collection: /app_config/{docId}
 //   - Server-only app configuration such as pro_whitelist (Admin SDK only; never readable or writable by clients).
+//
+// Collection: /processed_stripe_sessions/{sessionId}
+//   - Server-only idempotency ledger for claimed Stripe Checkout sessions (Admin SDK only; never readable or writable by clients).
 // ===============================================================
 
 service cloud.firestore {
@@ -74,12 +79,17 @@ service cloud.firestore {
         'freeAiDeckUsed',
         'freeAiDeckUsedAt',
         'paidSessionIds',
+        'pendingCheckoutSessionId',
+        'pendingCheckoutPlan',
+        'pendingCheckoutUpdatedAt',
         'apiKey',
+        'apiKeyHash',
         'apiKeyCreatedAt',
         'apiKeyLastUsedAt',
         'dailyGoalWebhookUrl',
         'dailyGoalWebhookLastTriggeredAt',
-        'dailyGoalWebhookLastTriggeredDate'
+        'dailyGoalWebhookLastTriggeredDate',
+        'updatedAt'
       ];
     }
 
@@ -166,6 +176,7 @@ service cloud.firestore {
     function isValidFlashcardsShare(shareSlug) {
       return !shareSlug.matches('^gorit-.*')
         && isGoogleAuth()
+        && shareSlug.size() >= 1
         && shareSlug.size() <= 128
         && request.resource.data.keys().hasOnly([
           'shareSlug', 'ownerUid', 'title', 'cardCount', 'deckData',
@@ -264,6 +275,7 @@ service cloud.firestore {
         && resource.data.ownerUid == request.auth.uid
         && isValidDeckDoc(request.resource.data);
       allow delete: if isProGoogleUser()
+        && resource != null
         && resource.data.ownerUid == request.auth.uid;
     }
 
@@ -302,6 +314,11 @@ service cloud.firestore {
 
     // Server-only app configuration (e.g. lifetime Pro whitelist) - NEVER readable or writable by clients
     match /app_config/{docId} {
+      allow read, write: if false;
+    }
+
+    // Server-only idempotency ledger for claimed Stripe Checkout sessions (Admin SDK only)
+    match /processed_stripe_sessions/{sessionId} {
       allow read, write: if false;
     }
 

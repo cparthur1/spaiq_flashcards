@@ -15,7 +15,7 @@ self.onmessage = async (e) => {
         }
         const { jsPDF } = self.jspdf;
 
-        const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer, disableWorker: true });
+        const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer, disableWorker: true, isEvalSupported: false });
         const pdf = await loadingTask.promise;
         let outPdf = null;
 

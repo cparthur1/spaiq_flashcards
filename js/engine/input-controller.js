@@ -205,7 +205,7 @@ function pollGamepad() {
         const justPressed = (btnIndex) => {
             const pressed = isPressed(btnIndex);
             const key = `${gp.index}_${btnIndex}`;
-            const wasPressed = !lastGamepadButtonState[key];
+            const wasPressed = Boolean(lastGamepadButtonState[key]);
             lastGamepadButtonState[key] = pressed;
             return pressed && !wasPressed;
         };

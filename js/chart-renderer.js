@@ -6,6 +6,9 @@
 import { t } from './i18n.js';
 
 const CHARTJS_CDN_URL = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js';
+const CHARTJS_CDN_SRI = 'sha384-vsrfeLOOY6KuIYKDlmVH5UiBmgIdB1oEf7p01YgWHuqmOHfZr374+odEv96n9tNC';
+const MAX_CHART_DATASETS = 12;
+const MAX_CHART_POINTS = 100;
 const ALLOWED_CHART_TYPES = new Set(['bar', 'line', 'pie', 'doughnut', 'radar', 'polarArea', 'scatter', 'bubble']);
 const M3_CHART_PALETTE = [
     '#3b82f7',
@@ -40,6 +43,7 @@ export function ensureChartJs() {
         }
         const script = document.createElement('script');
         script.src = CHARTJS_CDN_URL;
+        script.integrity = CHARTJS_CDN_SRI;
         script.crossOrigin = 'anonymous';
         script.onload = () => resolve(window.Chart || null);
         script.onerror = () => reject(new Error('Failed to load Chart.js'));
@@ -91,13 +95,20 @@ export function normalizeChartConfig(rawConfig) {
         : 'bar';
 
     if (!clean.data || typeof clean.data !== 'object') return null;
-    const datasets = Array.isArray(clean.data.datasets) ? clean.data.datasets : [];
+    const datasets = Array.isArray(clean.data.datasets) ? clean.data.datasets.slice(0, MAX_CHART_DATASETS) : [];
     if (datasets.length === 0) return null;
+
+    const safeLabels = Array.isArray(clean.data.labels)
+        ? clean.data.labels.slice(0, MAX_CHART_POINTS).map(l => String(l ?? '').slice(0, 120))
+        : undefined;
 
     const isRadial = chartType === 'pie' || chartType === 'doughnut' || chartType === 'polarArea';
     const styledDatasets = datasets.map((ds, idx) => {
         const baseColor = M3_CHART_PALETTE[idx % M3_CHART_PALETTE.length];
         const copy = { ...ds };
+        if (Array.isArray(copy.data)) {
+            copy.data = copy.data.slice(0, MAX_CHART_POINTS);
+        }
         if (isRadial) {
             if (!copy.backgroundColor) {
                 const len = Array.isArray(copy.data) ? copy.data.length : M3_CHART_PALETTE.length;
@@ -123,39 +134,76 @@ export function normalizeChartConfig(rawConfig) {
     const userOptions = (clean.options && typeof clean.options === 'object') ? clean.options : {};
     const userPlugins = (userOptions.plugins && typeof userOptions.plugins === 'object') ? userOptions.plugins : {};
 
+    // Allowlist safe Chart.js options to prevent DoS (e.g., giant devicePixelRatio or malicious scale callbacks)
+    const safeOptions = {};
+    if (userOptions.indexAxis === 'x' || userOptions.indexAxis === 'y') {
+        safeOptions.indexAxis = userOptions.indexAxis;
+    }
+    if (userOptions.scales && typeof userOptions.scales === 'object' && !Array.isArray(userOptions.scales)) {
+        const safeScales = {};
+        for (const axisKey of ['x', 'y', 'r']) {
+            const axis = userOptions.scales[axisKey];
+            if (!axis || typeof axis !== 'object' || Array.isArray(axis)) continue;
+            const cleanAxis = {};
+            if (typeof axis.stacked === 'boolean') cleanAxis.stacked = axis.stacked;
+            if (typeof axis.beginAtZero === 'boolean') cleanAxis.beginAtZero = axis.beginAtZero;
+            if (typeof axis.min === 'number' && Number.isFinite(axis.min)) cleanAxis.min = axis.min;
+            if (typeof axis.max === 'number' && Number.isFinite(axis.max)) cleanAxis.max = axis.max;
+            if (axis.title && typeof axis.title === 'object') {
+                cleanAxis.title = {
+                    display: Boolean(axis.title.display ?? axis.title.text),
+                    text: typeof axis.title.text === 'string' ? axis.title.text.slice(0, 120) : ''
+                };
+            }
+            if (Object.keys(cleanAxis).length > 0) safeScales[axisKey] = cleanAxis;
+        }
+        if (Object.keys(safeScales).length > 0) safeOptions.scales = safeScales;
+    }
+
+    const userLegend = (userPlugins.legend && typeof userPlugins.legend === 'object') ? userPlugins.legend : {};
+    const allowedLegendPos = new Set(['top', 'bottom', 'left', 'right']);
+    const legendDisplay = typeof userLegend.display === 'boolean'
+        ? userLegend.display
+        : (isRadial || styledDatasets.length > 1 || Boolean(styledDatasets[0]?.label));
+    const legendPos = typeof userLegend.position === 'string' && allowedLegendPos.has(userLegend.position)
+        ? userLegend.position
+        : 'bottom';
+
+    const userTitle = (userPlugins.title && typeof userPlugins.title === 'object') ? userPlugins.title : null;
+    const safeTitle = userTitle && typeof userTitle.text === 'string' && userTitle.text.trim()
+        ? {
+            display: userTitle.display !== false,
+            text: userTitle.text.slice(0, 160),
+            color: '#0f172a',
+            font: { family: 'Roboto Flex, system-ui, sans-serif', size: 13, weight: '700' }
+        }
+        : undefined;
+
     return {
         type: chartType,
         data: {
-            ...clean.data,
+            ...(safeLabels ? { labels: safeLabels } : {}),
             datasets: styledDatasets
         },
         options: {
-            ...userOptions,
+            ...safeOptions,
             responsive: true,
             maintainAspectRatio: false,
             animation: {
-                duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 420
+                duration: (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) ? 0 : 420
             },
             plugins: {
-                ...userPlugins,
                 legend: {
-                    display: isRadial || styledDatasets.length > 1 || Boolean(styledDatasets[0]?.label),
-                    position: 'bottom',
+                    display: legendDisplay,
+                    position: legendPos,
                     labels: {
                         boxWidth: 12,
                         usePointStyle: true,
                         color: '#334155',
                         font: { family: 'Roboto Flex, system-ui, sans-serif', size: 11, weight: '600' }
-                    },
-                    ...(userPlugins.legend || {})
-                },
-                title: userPlugins.title
-                    ? {
-                        color: '#0f172a',
-                        font: { family: 'Roboto Flex, system-ui, sans-serif', size: 13, weight: '700' },
-                        ...userPlugins.title
                     }
-                    : undefined
+                },
+                ...(safeTitle ? { title: safeTitle } : {})
             }
         }
     };

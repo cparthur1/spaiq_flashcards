@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Arthur <arthur.paludo.c@gmail.com>
  */
 
-const CACHE_NAME = 'flashcards-v15.81'; // Increment version to trigger update
+const CACHE_NAME = 'flashcards-v15.82'; // Increment version to trigger update
 
 const BASE_PATH = self.registration && self.registration.scope 
   ? new URL(self.registration.scope).pathname.replace(/\/$/, '') 
@@ -25,8 +25,6 @@ const RAW_ASSETS = [
   '/assets/fonts/roboto-flex.woff2',
   '/assets/vendor/material-web.bundle.js',
   '/assets/vendor/purify.min.js',
-  '/assets/vendor/pdf.min.js',
-  '/assets/vendor/pdf.worker.min.js',
   '/assets/audio/tutorial_hello.mp3',
   '/assets/audio/tutorial_hey.mp3',
   '/assets/audio/tutorial_listen.mp3',
@@ -94,7 +92,6 @@ const RAW_ASSETS = [
   '/assets/img/icon-512.png',
   '/assets/img/icon-192-maskable.png',
   '/assets/img/icon-512-maskable.png',
-  '/assets/img/og-image.png',
   '/assets/img/logo.svg',
   '/assets/img/logo.png',
   '/assets/img/notification-icon.png',
@@ -173,6 +170,10 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const rawTarget = event.notification?.data?.url;
+  const normalizedTarget = (typeof rawTarget === 'string' && rawTarget.startsWith('/') && !rawTarget.startsWith('//'))
+    ? `${BASE_PATH}${rawTarget}`
+    : `${BASE_PATH}/pages/game.html`;
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
@@ -181,7 +182,7 @@ self.addEventListener('notificationclick', (event) => {
         }
       }
       if (clients.openWindow) {
-        return clients.openWindow('/pages/game.html');
+        return clients.openWindow(normalizedTarget);
       }
     })
   );
@@ -212,8 +213,7 @@ const ALLOWED_CDN_HOSTS = new Set([
   'cdnjs.cloudflare.com',
   'fonts.googleapis.com',
   'fonts.gstatic.com',
-  'cdn.jsdelivr.net',
-  'esm.run'
+  'cdn.jsdelivr.net'
 ]);
 
 const IMMUTABLE_LOCAL_REGEX = /\.(?:woff2?|mp3|png|svg|ico|webp|jpg|jpeg)$|\/assets\/vendor\//i;
@@ -242,7 +242,7 @@ self.addEventListener('fetch', (event) => {
               );
             }
             return response;
-          });
+          }).catch(() => new Response('Offline', { status: 503, statusText: 'Offline' }));
         })
       );
       return;
@@ -287,7 +287,7 @@ self.addEventListener('fetch', (event) => {
             );
           }
           return response;
-        });
+        }).catch(() => new Response('Offline', { status: 503, statusText: 'Offline' }));
       })
     );
   }

@@ -4,6 +4,9 @@
   "private": true,
   "license": "GPL-2.0-only",
   "description": "Flashcards AI Web Application",
+  "engines": {
+    "node": ">=20.6.0"
+  },
   "scripts": {
     "build:css": "tailwindcss -c ./tailwind.config.js -i ./css/tailwind-input.css -o ./css/tailwind.min.css --minify",
     "watch:css": "tailwindcss -c ./tailwind.config.js -i ./css/tailwind-input.css -o ./css/tailwind.min.css --watch",

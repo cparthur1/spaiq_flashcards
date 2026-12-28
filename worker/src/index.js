@@ -10,8 +10,8 @@
 
 import { verifyFirebaseIdToken, setFirebaseUserProClaim, deleteFirebaseUser, getFirebaseUserByEmail, getFirebaseUserByUid } from './google-auth.js';
 import { AI_MODELS_CONFIG, resolveModelConfig, callGemini, callGeminiDecision, callGeminiWithCoverageAudit, uploadMediaToGeminiFilesApi } from './gemini.js';
-import { getUserDocument, getUserDocumentWithMeta, updateUserDocument, deleteUserDocument, getDocument, setDocument, createDocumentOnce, deleteDeckDocument, clearUserCloudData, deleteDocument, findUserByApiKey, sha256Hex } from './firestore.js';
-import { fetchCambluClubeStatus, resolveUserEntitlement } from './camblu-clube.js';
+import { DELETE_FIELD, getUserDocument, getUserDocumentWithMeta, updateUserDocument, deleteUserDocument, getDocument, setDocument, createDocumentOnce, deleteDeckDocument, clearUserCloudData, deleteDocument, findUserByApiKey, sha256Hex } from './firestore.js';
+import { fetchCambluClubeStatus, getCachedCambluClubeStatus, resolveUserEntitlement } from './camblu-clube.js';
 import {
   PRO_PLAN_MONTHLY,
   PRO_PLAN_18_MONTHS,
@@ -70,6 +70,60 @@ async function getLifetimeProEmails(serviceAccount) {
     console.warn('[Whitelist] Falha ao ler app_config/pro_whitelist no Firestore:', err?.message || err);
     return cachedLifetimeEmails || [];
   }
+}
+
+function isAiStudioFileUri(rawUri) {
+  if (typeof rawUri !== 'string') return false;
+  try {
+    const parsed = new URL(rawUri);
+    return parsed.protocol === 'https:' &&
+      parsed.hostname === 'generativelanguage.googleapis.com' &&
+      /^\/v1beta\/files\/[A-Za-z0-9._-]+$/.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeContentsFileUris(contents) {
+  if (!Array.isArray(contents)) return { ok: true, hasAiStudioFileData: false };
+  let hasAiStudioFileData = false;
+  for (const turn of contents) {
+    if (!Array.isArray(turn?.parts)) continue;
+    for (const part of turn.parts) {
+      if (part && typeof part === 'object' && part.fileData && typeof part.fileData === 'object') {
+        const uri = part.fileData.fileUri;
+        if (!isAiStudioFileUri(uri)) {
+          return { ok: false, hasAiStudioFileData: false };
+        }
+        hasAiStudioFileData = true;
+      }
+    }
+  }
+  return { ok: true, hasAiStudioFileData };
+}
+
+async function constantTimeEqualStrings(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b))
+  ]);
+  const bytesA = new Uint8Array(hashA);
+  const bytesB = new Uint8Array(hashB);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < bytesA.length; i++) {
+    diff |= bytesA[i] ^ bytesB[i];
+  }
+  return diff === 0;
+}
+
+function isDateWithinServerWindow(dateStr, maxDaysSkew = 1) {
+  if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const parsedMs = Date.parse(`${dateStr}T12:00:00.000Z`);
+  if (!Number.isFinite(parsedMs)) return false;
+  const nowDayMs = Date.parse(`${new Date().toISOString().slice(0, 10)}T12:00:00.000Z`);
+  return Math.abs(parsedMs - nowDayMs) <= maxDaysSkew * 24 * 60 * 60 * 1000;
 }
 
 function sanitizeGeminiModel(requestedModel, fallbackTier = 'flashLite', { allowDecision = false } = {}) {
@@ -186,9 +240,7 @@ function isBlockedIpv6Groups(groups) {
     return isBlockedIpv4Octets(octets);
   }
   // NAT64 64:ff9b::/96 & 64:ff9b:1::/48
-  if (groups[0] === 0x0064 && (groups[1] === 0xff9b || groups[1] === 0xff9b)) {
-    const octets = [(groups[6] >> 8) & 0xff, groups[6] & 0xff, (groups[7] >> 8) & 0xff, groups[7] & 0xff];
-    if (isBlockedIpv4Octets(octets)) return true;
+  if (groups[0] === 0x0064 && groups[1] === 0xff9b) {
     return true; // disallow NAT64 synthesis destinations outright
   }
   // Unique local fc00::/7
@@ -303,13 +355,40 @@ async function parseJsonBody(request, corsHeaders, maxBytes = 10 * 1024 * 1024, 
       response: jsonResponse({ error: 'payload_too_large', message: 'Tamanho da requisição excede o limite permitido.' }, 413, corsHeaders)
     };
   }
-  const text = await request.text();
-  const actualBytes = new TextEncoder().encode(text).byteLength;
-  if (actualBytes > maxBytes) {
-    return {
-      ok: false,
-      response: jsonResponse({ error: 'payload_too_large', message: 'Tamanho da requisição excede o limite permitido.' }, 413, corsHeaders)
-    };
+  let text = '';
+  if (request.body && typeof request.body.getReader === 'function') {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    try {
+      let chunk = await reader.read();
+      while (!chunk.done) {
+        if (chunk.value) {
+          totalBytes += chunk.value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            return {
+              ok: false,
+              response: jsonResponse({ error: 'payload_too_large', message: 'Tamanho da requisição excede o limite permitido.' }, 413, corsHeaders)
+            };
+          }
+          text += decoder.decode(chunk.value, { stream: true });
+        }
+        chunk = await reader.read();
+      }
+      text += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    text = await request.text();
+    const actualBytes = new TextEncoder().encode(text).byteLength;
+    if (actualBytes > maxBytes) {
+      return {
+        ok: false,
+        response: jsonResponse({ error: 'payload_too_large', message: 'Tamanho da requisição excede o limite permitido.' }, 413, corsHeaders)
+      };
+    }
   }
   if (!text.trim()) {
     if (allowEmpty) return { ok: true, data: {} };
@@ -444,39 +523,44 @@ async function claimAndGrantExtraGeneration({ serviceAccount, uid, sessionId }) 
     };
   }
 
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const meta = await getUserDocumentWithMeta(serviceAccount, uid);
-    const userDoc = meta?.data || null;
-    const paidSessions = Array.isArray(userDoc?.paidSessionIds) ? [...userDoc.paidSessionIds] : [];
-    const currentExtras = Number(userDoc?.extraGenerations) || 0;
-    if (paidSessions.includes(sessionId)) {
-      return { grantedNow: false, extraGenerations: currentExtras, userDoc };
-    }
-    const nextExtras = currentExtras + 1;
-    paidSessions.push(sessionId);
-    try {
-      await updateUserDocument(
-        serviceAccount,
-        uid,
-        {
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const meta = await getUserDocumentWithMeta(serviceAccount, uid);
+      const userDoc = meta?.data || null;
+      const paidSessions = Array.isArray(userDoc?.paidSessionIds) ? [...userDoc.paidSessionIds] : [];
+      const currentExtras = Number(userDoc?.extraGenerations) || 0;
+      if (paidSessions.includes(sessionId)) {
+        return { grantedNow: false, extraGenerations: currentExtras, userDoc };
+      }
+      const nextExtras = currentExtras + 1;
+      paidSessions.push(sessionId);
+      try {
+        await updateUserDocument(
+          serviceAccount,
+          uid,
+          {
+            extraGenerations: nextExtras,
+            paidSessionIds: paidSessions,
+            updatedAt: new Date().toISOString()
+          },
+          meta?.updateTime ? { updateTime: meta.updateTime } : { exists: false }
+        );
+        return {
+          grantedNow: true,
           extraGenerations: nextExtras,
-          paidSessionIds: paidSessions,
-          updatedAt: new Date().toISOString()
-        },
-        meta?.updateTime ? { updateTime: meta.updateTime } : {}
-      );
-      return {
-        grantedNow: true,
-        extraGenerations: nextExtras,
-        userDoc: { ...(userDoc || {}), extraGenerations: nextExtras, paidSessionIds: paidSessions }
-      };
-    } catch (err) {
-      if (err?.code === 'CONFLICT' && attempt < 3) continue;
-      throw err;
+          userDoc: { ...(userDoc || {}), extraGenerations: nextExtras, paidSessionIds: paidSessions }
+        };
+      } catch (err) {
+        if (err?.code === 'CONFLICT' && attempt < 3) continue;
+        throw err;
+      }
     }
+    throw new Error('Falha de concorrência ao creditar geração extra após múltiplas tentativas.');
+  } catch (err) {
+    // Release session claim lock on failure so Stripe webhook / verify retry can grant the paid credit
+    await deleteDocument(serviceAccount, 'processed_stripe_sessions', sessionId).catch(() => {});
+    throw err;
   }
-  const latest = await getUserDocument(serviceAccount, uid).catch(() => null);
-  return { grantedNow: false, extraGenerations: latest?.extraGenerations || 0, userDoc: latest };
 }
 
 function isPro18mSession(session) {
@@ -537,10 +621,16 @@ async function claimAndActivate18MonthPro({ serviceAccount, uid, session }) {
     updatedAt: nowIso
   };
 
-  await Promise.all([
-    setFirebaseUserProClaim(serviceAccount, uid, true),
-    updateUserDocument(serviceAccount, uid, { subscription })
-  ]);
+  try {
+    await Promise.all([
+      setFirebaseUserProClaim(serviceAccount, uid, true),
+      updateUserDocument(serviceAccount, uid, { subscription })
+    ]);
+  } catch (err) {
+    // Release session claim lock on failure so Stripe webhook / verify retry can activate the paid 18-month package
+    await deleteDocument(serviceAccount, 'processed_stripe_sessions', session.id).catch(() => {});
+    throw err;
+  }
 
   return { activatedNow: true, subscription };
 }
@@ -580,13 +670,30 @@ async function deactivateStripeSubscriptionIfNoFallback({ serviceAccount, stripe
 
   if (!resolvedUid) return;
 
-  const authUser = await getFirebaseUserByUid(serviceAccount, resolvedUid).catch(() => null);
+  const [authUser, existingUserDoc] = await Promise.all([
+    getFirebaseUserByUid(serviceAccount, resolvedUid).catch(() => null),
+    getUserDocument(serviceAccount, resolvedUid).catch(() => null)
+  ]);
+
+  // Never revoke Pro or wipe cloud decks if the user has an active unexpired 18-month one-time package
+  const existingSub = existingUserDoc?.subscription;
+  const existingOneTimeValidUntil = existingSub?.plan === PRO_PLAN_18_MONTHS && existingSub?.status === 'active'
+    ? Date.parse(existingSub.validUntil || '')
+    : NaN;
+  if (Number.isFinite(existingOneTimeValidUntil) && existingOneTimeValidUntil > Date.now()) {
+    console.log(`[Stripe Webhook] Assinatura recorrente encerrada, mas UID ${resolvedUid} mantém pacote Pro 18 meses ativo até ${existingSub.validUntil}.`);
+    return;
+  }
+
   const email = (authUser && authUser.emailVerified && authUser.hasGoogleProvider)
     ? (authUser.email || '').toLowerCase().trim()
     : '';
   const lifetimeEmails = await getLifetimeProEmails(serviceAccount);
   const isLifetime = Boolean(email && lifetimeEmails.includes(email));
   const cambluCheck = (!isLifetime && email) ? await fetchCambluClubeStatus(email, env).catch(() => null) : null;
+  const cachedCamblu = (!isLifetime && (!cambluCheck || !cambluCheck.ok))
+    ? getCachedCambluClubeStatus(existingUserDoc)
+    : { validNotExpired: false };
 
   if (isLifetime) {
     const nowIso = new Date().toISOString();
@@ -619,6 +726,8 @@ async function deactivateStripeSubscriptionIfNoFallback({ serviceAccount, stripe
       }
     });
     console.log(`[Stripe Webhook] Assinatura Stripe encerrada, mantido Pro via Clube CAMBLU (${cambluCheck.tier}) para UID: ${resolvedUid}`);
+  } else if (!cambluCheck?.ok && cachedCamblu.validNotExpired) {
+    console.warn(`[Stripe Webhook] API Clube CAMBLU indisponível para UID ${resolvedUid}; preservando Pro em cache sem apagar dados.`);
   } else {
     await setFirebaseUserProClaim(serviceAccount, resolvedUid, false);
     await updateUserDocument(serviceAccount, resolvedUid, {
@@ -877,7 +986,11 @@ export default {
           serviceAccount = getServiceAccount(env);
           userDoc = await getUserDocument(serviceAccount, user.uid);
         } catch (docErr) {
-          console.warn('[Status] Falha ao ler documento do Firestore:', docErr.message);
+          console.error('[Status] Falha ao ler documento do Firestore:', docErr.message);
+          return jsonResponse({
+            error: 'service_unavailable',
+            message: 'Não foi possível validar o status da sua conta no momento. Tente novamente.'
+          }, 503, corsHeaders);
         }
 
         const entitlement = await getEntitlement({
@@ -911,7 +1024,7 @@ export default {
 
         if (!isPro && serviceAccount && ((resolvedDoc?.deckSlots && resolvedDoc.deckSlots.length > 0) || resolvedDoc?.notebookSlot)) {
           // User is not Pro: ensure all saved cloud decks & slots are wiped from backend
-          ctx.waitUntil(clearUserCloudData(serviceAccount, user.uid));
+          ctx?.waitUntil?.(clearUserCloudData(serviceAccount, user.uid));
         }
 
         return jsonResponse({
@@ -948,7 +1061,7 @@ export default {
             syncDisabled: true,
             deckSlots: [],
             notebookSlot: null,
-            stats: null,
+            stats: DELETE_FIELD,
             settings: null,
             dailyStreak: null,
             activeMode: null,
@@ -1157,7 +1270,7 @@ export default {
               updatedAt: notebookUpdatedAt,
               deletedAt: notebookData?.deckData ? null : (notebookData?.deletedAt || now)
             },
-            stats: null,
+            stats: DELETE_FIELD,
             settings: settings || {},
             dailyStreak: dailyStreak || null,
             activeMode: activeMode || null,
@@ -1342,12 +1455,9 @@ export default {
           }
         }
 
-        const matchesActiveKey = Boolean(
-          userDoc && userId && (
-            (typeof userDoc.apiKeyHash === 'string' && userDoc.apiKeyHash === keyHash) ||
-            (!userDoc.apiKeyHash && typeof userDoc.apiKey === 'string' && userDoc.apiKey === apiKey)
-          )
-        );
+        const hashMatches = Boolean(userDoc && userId && typeof userDoc.apiKeyHash === 'string' && await constantTimeEqualStrings(userDoc.apiKeyHash, keyHash));
+        const legacyKeyMatches = Boolean(userDoc && userId && !userDoc.apiKeyHash && typeof userDoc.apiKey === 'string' && await constantTimeEqualStrings(userDoc.apiKey, apiKey));
+        const matchesActiveKey = hashMatches || legacyKeyMatches;
 
         if (!matchesActiveKey) {
           return jsonResponse({
@@ -1669,7 +1779,8 @@ export default {
       if (path === '/api/user/webhook/trigger' && request.method === 'POST') {
         const user = await authenticateUser();
         const serviceAccount = getServiceAccount(env);
-        const userDoc = await getUserDocument(serviceAccount, user.uid);
+        const userMeta = await getUserDocumentWithMeta(serviceAccount, user.uid);
+        const userDoc = userMeta?.data || null;
         const entitlement = await getEntitlement({ env, serviceAccount, user, userDoc, ctx, syncClaim: true });
 
         if (!entitlement.isPro) {
@@ -1689,9 +1800,10 @@ export default {
         const parsedBody = await parseJsonBody(request, corsHeaders, 32 * 1024, { allowEmpty: true });
         if (!parsedBody.ok) return parsedBody.response;
         const body = parsedBody.data;
-        const todayStr = (typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date))
+        const serverTodayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = isDateWithinServerWindow(body.date, 1)
           ? body.date
-          : new Date().toISOString().slice(0, 10);
+          : serverTodayStr;
 
         if (userDoc?.dailyGoalWebhookLastTriggeredDate === todayStr) {
           return jsonResponse({ success: true, dispatched: false, reason: 'already_triggered_today' }, 200, corsHeaders);
@@ -1706,11 +1818,18 @@ export default {
           return jsonResponse({ success: true, dispatched: false, reason: 'daily_goal_not_met' }, 200, corsHeaders);
         }
 
-        // Claim 1/day idempotency before outbound dispatch
-        await updateUserDocument(serviceAccount, user.uid, {
-          dailyGoalWebhookLastTriggeredAt: new Date().toISOString(),
-          dailyGoalWebhookLastTriggeredDate: todayStr
-        });
+        // Claim 1/day idempotency with OCC before outbound dispatch
+        try {
+          await updateUserDocument(serviceAccount, user.uid, {
+            dailyGoalWebhookLastTriggeredAt: new Date().toISOString(),
+            dailyGoalWebhookLastTriggeredDate: todayStr
+          }, userMeta?.updateTime ? { updateTime: userMeta.updateTime } : {});
+        } catch (occErr) {
+          if (occErr?.code === 'CONFLICT') {
+            return jsonResponse({ success: true, dispatched: false, reason: 'already_triggered_today' }, 200, corsHeaders);
+          }
+          throw occErr;
+        }
 
         const payload = {
           event: 'daily_goal_reached',
@@ -1721,7 +1840,7 @@ export default {
           timestamp: new Date().toISOString()
         };
 
-        ctx.waitUntil(
+        ctx?.waitUntil?.(
           fetch(check.url, {
             method: 'POST',
             redirect: 'error',
@@ -1850,7 +1969,7 @@ export default {
                     }
                     return jsonResponse({ isPro: false, extraGenerations: 1, type: 'extra_deck', sessionId: session.id, paid: true }, 200, corsHeaders);
                   }
-                } else {
+                } else if (session.mode === 'subscription' || session.subscription) {
                   if (!user) {
                     return jsonResponse({ error: 'unauthorized', message: 'Faça login para ativar sua assinatura Pro.' }, 401, corsHeaders);
                   }
@@ -1977,7 +2096,8 @@ export default {
           serviceAccount = getServiceAccount(env);
           userDoc = await getUserDocument(serviceAccount, user.uid);
         } catch (e) {
-          console.warn('[Subscription] Erro ao buscar Firestore:', e.message);
+          console.error('[Subscription] Erro ao buscar Firestore:', e.message);
+          return jsonResponse({ error: 'service_unavailable', message: 'Erro ao consultar detalhes da assinatura.' }, 503, corsHeaders);
         }
 
         const entitlement = await getEntitlement({
@@ -2162,7 +2282,7 @@ export default {
             }, 200, corsHeaders);
           } catch (stripeErr) {
             console.warn('[Subscription] Erro ao reativar assinatura no Stripe:', stripeErr.message);
-            return jsonResponse({ error: stripeErr.message }, 400, corsHeaders);
+            return jsonResponse({ error: 'reactivation_failed', message: 'Não foi possível reativar a assinatura no momento.' }, 502, corsHeaders);
           }
         }
 
@@ -2181,9 +2301,16 @@ export default {
             return jsonResponse({ error: 'unauthorized', message: authErr.message || 'Token inválido' }, 401, corsHeaders);
           }
         } else {
+          const rateCheck = await consumeUnauthenticatedTrialRateLimit(request, env);
+          if (!rateCheck.ok) {
+            return jsonResponse({
+              error: 'rate_limit_exceeded',
+              message: 'Limite temporário de uploads atingido para este IP. Faça login com sua conta Google ou tente novamente mais tarde.',
+              retryAfterSeconds: rateCheck.retryAfterSeconds
+            }, 429, corsHeaders, { 'Retry-After': String(rateCheck.retryAfterSeconds) });
+          }
           const turnstileToken = request.headers.get('X-Turnstile-Token') || '';
-          const clientIp = getClientIpAddress(request);
-          const turnstileCheck = await verifyTurnstileToken(env, turnstileToken, clientIp);
+          const turnstileCheck = await verifyTurnstileToken(env, turnstileToken, rateCheck.clientIp);
           if (!turnstileCheck.ok) {
             return jsonResponse({
               error: turnstileCheck.error || 'turnstile_failed',
@@ -2216,15 +2343,19 @@ export default {
             mimeType: rawMime,
             displayName,
             contentLength: Number.isFinite(contentLength) && contentLength > 0 ? contentLength : null,
+            maxBytes: MAX_MEDIA_UPLOAD_BYTES,
             apiKey: env?.GEMINI_API_KEY
           });
           return jsonResponse(uploaded, 200, corsHeaders);
         } catch (uploadErr) {
           console.error('[UploadMedia] Erro:', uploadErr?.message || uploadErr);
+          const status = uploadErr?.code === 'PAYLOAD_TOO_LARGE' ? 413 : 502;
           return jsonResponse({
-            error: 'media_upload_failed',
-            message: uploadErr?.message || 'Não foi possível enviar o vídeo para análise.'
-          }, 502, corsHeaders);
+            error: status === 413 ? 'payload_too_large' : 'media_upload_failed',
+            message: status === 413
+              ? 'Arquivo excede o limite máximo de 100 MB.'
+              : 'Não foi possível enviar o arquivo de mídia para análise.'
+          }, status, corsHeaders);
         }
       }
 
@@ -2335,7 +2466,7 @@ export default {
               break;
             }
 
-            const patchOpts = userMeta?.updateTime ? { updateTime: userMeta.updateTime } : {};
+            const patchOpts = userMeta?.updateTime ? { updateTime: userMeta.updateTime } : { exists: false };
             try {
               if (isPro) {
                 const currentMonth = new Date().toISOString().slice(0, 7);
@@ -2405,13 +2536,6 @@ export default {
           }
         } else {
           // NON-LOGGED-IN USER: 1 free trial deck generation gated by rate limit & optional Turnstile challenge.
-          if (!isNewDeck) {
-            return jsonResponse({
-              error: 'unauthorized',
-              message: 'O assistente de edição por IA é exclusivo para assinantes Flashcards Pro. Faça login com sua conta Pro para usar.'
-            }, 401, corsHeaders);
-          }
-
           const rateCheck = await consumeUnauthenticatedTrialRateLimit(request, env);
           if (!rateCheck.ok) {
             return jsonResponse({
@@ -2434,12 +2558,12 @@ export default {
         // Proxy Gemini call (with server-side coverage audit + quota refund on failure)
         const shouldAuditCoverage = isNewDeck && Boolean(reqBody.stream) && Boolean(reqBody.enableCoverageAudit);
         const sanitizedModel = sanitizeGeminiModel(reqBody.model, 'flash');
-        const hasAiStudioFileData = reqBody.contents.some(turn =>
-          Array.isArray(turn?.parts) && turn.parts.some(p =>
-            typeof p?.fileData?.fileUri === 'string' && p.fileData.fileUri.includes('generativelanguage.googleapis.com')
-          )
-        );
-        const geminiClient = (hasAiStudioFileData && env?.GEMINI_API_KEY)
+        const fileUriCheck = sanitizeContentsFileUris(reqBody.contents);
+        if (!fileUriCheck.ok) {
+          await refundQuotaIfNeeded();
+          return jsonResponse({ error: 'bad_request', message: 'URI de mídia inválida ou não autorizada.' }, 400, corsHeaders);
+        }
+        const geminiClient = (fileUriCheck.hasAiStudioFileData && env?.GEMINI_API_KEY)
           ? { apiKey: env.GEMINI_API_KEY, provider: 'aistudio' }
           : resolveGeminiClientConfig(env, entitlement);
 
@@ -2523,42 +2647,51 @@ export default {
 
         const geminiClient = resolveGeminiClientConfig(env, entitlement);
         let geminiRes;
-        if (isDecisionModel(requestedModel)) {
-          const hasValidQuestions = reqBody.questions
-            && typeof reqBody.questions === 'object'
-            && !Array.isArray(reqBody.questions)
-            && Object.keys(reqBody.questions).length > 0;
-          if (!reqBody.input || !hasValidQuestions) {
-            return jsonResponse({
-              error: 'bad_request',
-              message: 'Campos "input" e "questions" são obrigatórios para gemini-decision-1.'
-            }, 400, corsHeaders);
+        try {
+          if (isDecisionModel(requestedModel)) {
+            const hasValidQuestions = reqBody.questions
+              && typeof reqBody.questions === 'object'
+              && !Array.isArray(reqBody.questions)
+              && Object.keys(reqBody.questions).length > 0;
+            if (!reqBody.input || !hasValidQuestions) {
+              return jsonResponse({
+                error: 'bad_request',
+                message: 'Campos "input" e "questions" são obrigatórios para gemini-decision-1.'
+              }, 400, corsHeaders);
+            }
+            // Decisions API (/v1beta/decisions) is currently AI Studio-only (controlled via ai-models.json)
+            const decisionApiKey = AI_MODELS_CONFIG.providers?.decisionSupportsVertex
+              ? geminiClient.apiKey
+              : env.GEMINI_API_KEY;
+            geminiRes = await callGeminiDecision({
+              model: requestedModel,
+              input: reqBody.input,
+              questions: reqBody.questions,
+              apiKey: decisionApiKey
+            });
+          } else {
+            if (!Array.isArray(reqBody.contents) || reqBody.contents.length === 0) {
+              return jsonResponse({ error: 'bad_request', message: 'Campo "contents" inválido ou vazio.' }, 400, corsHeaders);
+            }
+            const tutorUriCheck = sanitizeContentsFileUris(reqBody.contents);
+            if (!tutorUriCheck.ok) {
+              return jsonResponse({ error: 'bad_request', message: 'URI de mídia inválida ou não autorizada.' }, 400, corsHeaders);
+            }
+            geminiRes = await callGemini({
+              model: requestedModel,
+              contents: reqBody.contents,
+              systemInstruction: reqBody.systemInstruction,
+              generationConfig: sanitizeGenerationConfig(reqBody.generationConfig),
+              tools: sanitizeTools(reqBody.tools),
+              toolConfig: reqBody.toolConfig,
+              stream: false,
+              apiKey: geminiClient.apiKey,
+              provider: geminiClient.provider
+            });
           }
-          // Decisions API (/v1beta/decisions) is currently AI Studio-only (controlled via ai-models.json)
-          const decisionApiKey = AI_MODELS_CONFIG.providers?.decisionSupportsVertex
-            ? geminiClient.apiKey
-            : env.GEMINI_API_KEY;
-          geminiRes = await callGeminiDecision({
-            model: requestedModel,
-            input: reqBody.input,
-            questions: reqBody.questions,
-            apiKey: decisionApiKey
-          });
-        } else {
-          if (!Array.isArray(reqBody.contents) || reqBody.contents.length === 0) {
-            return jsonResponse({ error: 'bad_request', message: 'Campo "contents" inválido ou vazio.' }, 400, corsHeaders);
-          }
-          geminiRes = await callGemini({
-            model: requestedModel,
-            contents: reqBody.contents,
-            systemInstruction: reqBody.systemInstruction,
-            generationConfig: sanitizeGenerationConfig(reqBody.generationConfig),
-            tools: sanitizeTools(reqBody.tools),
-            toolConfig: reqBody.toolConfig,
-            stream: false,
-            apiKey: geminiClient.apiKey,
-            provider: geminiClient.provider
-          });
+        } catch (aiErr) {
+          console.error('[Tutor] Erro na chamada Gemini:', aiErr?.message || aiErr);
+          return jsonResponse({ error: 'ai_upstream_failed', message: 'Não foi possível consultar o Tutor de IA no momento.' }, 502, corsHeaders);
         }
 
         const responseHeaders = new Headers(geminiRes.headers);
@@ -2597,18 +2730,28 @@ export default {
         if (!Array.isArray(reqBody.contents) || reqBody.contents.length === 0) {
           return jsonResponse({ error: 'bad_request', message: 'Campo "contents" inválido ou vazio.' }, 400, corsHeaders);
         }
+        const statsUriCheck = sanitizeContentsFileUris(reqBody.contents);
+        if (!statsUriCheck.ok) {
+          return jsonResponse({ error: 'bad_request', message: 'URI de mídia inválida ou não autorizada.' }, 400, corsHeaders);
+        }
         const geminiClient = resolveGeminiClientConfig(env, entitlement);
-        const geminiRes = await callGemini({
-          model: sanitizeGeminiModel(reqBody.model, 'flashLite'),
-          contents: reqBody.contents,
-          systemInstruction: reqBody.systemInstruction,
-          generationConfig: sanitizeGenerationConfig(reqBody.generationConfig),
-          tools: sanitizeTools(reqBody.tools),
-          toolConfig: reqBody.toolConfig,
-          stream: false,
-          apiKey: geminiClient.apiKey,
-          provider: geminiClient.provider
-        });
+        let geminiRes;
+        try {
+          geminiRes = await callGemini({
+            model: sanitizeGeminiModel(reqBody.model, 'flashLite'),
+            contents: reqBody.contents,
+            systemInstruction: reqBody.systemInstruction,
+            generationConfig: sanitizeGenerationConfig(reqBody.generationConfig),
+            tools: sanitizeTools(reqBody.tools),
+            toolConfig: reqBody.toolConfig,
+            stream: false,
+            apiKey: geminiClient.apiKey,
+            provider: geminiClient.provider
+          });
+        } catch (aiErr) {
+          console.error('[Stats AI] Erro na chamada Gemini:', aiErr?.message || aiErr);
+          return jsonResponse({ error: 'ai_upstream_failed', message: 'Não foi possível gerar o diagnóstico cognitivo no momento.' }, 502, corsHeaders);
+        }
 
         const responseHeaders = new Headers(geminiRes.headers);
         Object.entries(corsHeaders).forEach(([k, v]) => responseHeaders.set(k, v));
@@ -2704,7 +2847,7 @@ async function handleStripeWebhook(request, env) {
         } else {
           console.log(`[Stripe Webhook] Sessão ${dataObject.id} já processada anteriormente para UID: ${uid}`);
         }
-      } else {
+      } else if (dataObject.mode === 'subscription' || dataObject.subscription) {
         // RECURRING MONTHLY PRO SUBSCRIPTION
         await setFirebaseUserProClaim(serviceAccount, uid, true);
         await updateUserDocument(serviceAccount, uid, {
@@ -2742,14 +2885,16 @@ async function handleStripeWebhook(request, env) {
         ? new Date(dataObject.current_period_end * 1000).toISOString().slice(0, 10)
         : null;
       if (subStatus === 'active' || subStatus === 'trialing') {
-        await setFirebaseUserProClaim(serviceAccount, uid, true).catch(() => {});
-        await updateUserDocument(serviceAccount, uid, {
-          'subscription.status': subStatus,
-          'subscription.cancelAtPeriodEnd': Boolean(dataObject.cancel_at_period_end),
-          'subscription.currentPeriodEnd': periodEnd,
-          'subscription.cancelAt': dataObject.cancel_at_period_end ? periodEnd : null,
-          'subscription.updatedAt': new Date().toISOString()
-        }).catch(() => {});
+        await Promise.all([
+          setFirebaseUserProClaim(serviceAccount, uid, true),
+          updateUserDocument(serviceAccount, uid, {
+            'subscription.status': subStatus,
+            'subscription.cancelAtPeriodEnd': Boolean(dataObject.cancel_at_period_end),
+            'subscription.currentPeriodEnd': periodEnd,
+            'subscription.cancelAt': dataObject.cancel_at_period_end ? periodEnd : null,
+            'subscription.updatedAt': new Date().toISOString()
+          })
+        ]);
       } else if (subStatus === 'canceled' || subStatus === 'unpaid' || subStatus === 'incomplete_expired') {
         await deactivateStripeSubscriptionIfNoFallback({
           serviceAccount,
@@ -2762,7 +2907,7 @@ async function handleStripeWebhook(request, env) {
         await updateUserDocument(serviceAccount, uid, {
           'subscription.status': subStatus || 'past_due',
           'subscription.updatedAt': new Date().toISOString()
-        }).catch(() => {});
+        });
       }
     }
   }
@@ -2785,11 +2930,11 @@ async function handleStripeWebhook(request, env) {
       await updateUserDocument(serviceAccount, uid, {
         'subscription.status': 'past_due',
         'subscription.lastPaymentFailedAt': new Date().toISOString()
-      }).catch(() => {});
+      });
     }
   }
 
-  // 4. Subscription Deleted / Canceled -> Deactivate Pro unless covered by Whitelist or Clube CAMBLU
+  // 4. Subscription Deleted / Canceled -> Deactivate Pro unless covered by Whitelist, active 18m package, or Clube CAMBLU
   if (event.type === 'customer.subscription.deleted') {
     await deactivateStripeSubscriptionIfNoFallback({
       serviceAccount,
@@ -2798,6 +2943,45 @@ async function handleStripeWebhook(request, env) {
       uid: dataObject.metadata?.uid || null,
       customerId: dataObject.customer
     });
+  }
+
+  // 5. Refunds & Chargebacks on one-time Pro 18-month packages
+  if (event.type === 'charge.refunded' || event.type === 'charge.dispute.created') {
+    const paymentIntentId = typeof dataObject.payment_intent === 'string'
+      ? dataObject.payment_intent
+      : (dataObject.payment_intent?.id || '');
+    const customerId = typeof dataObject.customer === 'string'
+      ? dataObject.customer
+      : (dataObject.customer?.id || null);
+    let uid = dataObject.metadata?.uid || null;
+    if (!uid && customerId && env.STRIPE_SECRET_KEY) {
+      try {
+        const customer = await stripe.customers.retrieve(customerId);
+        const email = (customer?.email || '').toLowerCase().trim();
+        if (email) {
+          const userRecord = await getFirebaseUserByEmail(serviceAccount, email).catch(() => null);
+          if (userRecord?.uid) uid = userRecord.uid;
+        }
+      } catch (_) {}
+    }
+    if (uid && paymentIntentId) {
+      const userDoc = await getUserDocument(serviceAccount, uid).catch(() => null);
+      const sub = userDoc?.subscription;
+      if (sub?.plan === PRO_PLAN_18_MONTHS && sub?.paymentIntentId === paymentIntentId) {
+        const nextStatus = event.type === 'charge.dispute.created' ? 'disputed' : 'refunded';
+        await updateUserDocument(serviceAccount, uid, {
+          'subscription.status': nextStatus,
+          'subscription.updatedAt': new Date().toISOString()
+        });
+        await deactivateStripeSubscriptionIfNoFallback({
+          serviceAccount,
+          stripe,
+          env,
+          uid,
+          customerId
+        });
+      }
+    }
   }
 
   return new Response(JSON.stringify({ received: true }), {

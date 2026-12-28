@@ -230,11 +230,34 @@ export function checkAndTriggerScheduledNotifications() {
 }
 
 let notificationSchedulerTimer = null;
+let notificationVisibilityBound = false;
 
 export function startNotificationScheduler() {
-    if (notificationSchedulerTimer) clearInterval(notificationSchedulerTimer);
+    if (notificationSchedulerTimer) {
+        clearInterval(notificationSchedulerTimer);
+        notificationSchedulerTimer = null;
+    }
+    const settings = getNotificationSettings();
+    if (!settings.enabled) return;
+
     checkAndTriggerScheduledNotifications();
-    notificationSchedulerTimer = setInterval(checkAndTriggerScheduledNotifications, 45000);
+    notificationSchedulerTimer = setInterval(() => {
+        if (!getNotificationSettings().enabled) {
+            clearInterval(notificationSchedulerTimer);
+            notificationSchedulerTimer = null;
+            return;
+        }
+        checkAndTriggerScheduledNotifications();
+    }, 45000);
+
+    if (!notificationVisibilityBound && typeof document !== 'undefined') {
+        notificationVisibilityBound = true;
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && getNotificationSettings().enabled) {
+                checkAndTriggerScheduledNotifications();
+            }
+        });
+    }
 }
 
 /**

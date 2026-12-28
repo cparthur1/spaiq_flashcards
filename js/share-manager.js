@@ -152,7 +152,7 @@ export async function syncSharedDeckToFirestore(shareSlug, deckData, title = nul
 
       await setDoc(shareDocRef, payload, { merge: true });
     } catch (err) {
-      console.warn(`[ShareManager] Erro ao sincronizar baralho compartilhado (${shareSlug}):`, err);
+      console.warn('[ShareManager] Erro ao sincronizar baralho compartilhado:', shareSlug, err);
     }
   };
 
@@ -614,12 +614,12 @@ export function subscribeToSharedDeck(shareSlug, onUpdateCallback = null) {
         } catch (e) {}
       }
     }, (err) => {
-      console.warn(`[ShareManager] Realtime listener error for share (${shareSlug}):`, err);
+      console.warn('[ShareManager] Realtime listener error for share:', shareSlug, err);
     });
 
     activeShareListeners.set(shareSlug, unsubscribe);
   } catch (err) {
-    console.warn(`[ShareManager] Failed to subscribe to share (${shareSlug}):`, err);
+    console.warn('[ShareManager] Failed to subscribe to share:', shareSlug, err);
   }
 }
 

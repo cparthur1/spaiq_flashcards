@@ -5,9 +5,9 @@
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-6JNRDNHL0N"></script>
     <script src="../js/gtag-init.js" data-ads-conversion="AW-956292330/tipVCPvrrtoBEOq5_8cD"></script>
-    <script src="../js/pwa-capture.js"></script>
+    <script src="../js/pwa-capture.js" data-register-sw="../sw.js"></script>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
     <title data-i18n="app_title">Flashcards - Domine Qualquer Assunto</title>
     <meta name="description" content="Estude de forma eficiente com flashcards inteligentes e interativos.">
     <link rel="canonical" href="https://flashcards.camblu.org/pages/game.html">
@@ -52,9 +52,9 @@
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <script src="../assets/vendor/purify.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous" defer></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css" integrity="sha384-GvrOXuhMATgEsSwCs4smul74iXGOixntILdUW9XmUC6+HX0sLNAK3q71HotJqlAn" crossorigin="anonymous">
-    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js" integrity="sha384-cpW21h6RZv/phavutF+AuVYrr+dA8xD9zs6FwLpaCct6O9ctzYFfFr4dgmgccOTx" crossorigin="anonymous" defer></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" crossorigin="anonymous" defer></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" integrity="sha384-vsrfeLOOY6KuIYKDlmVH5UiBmgIdB1oEf7p01YgWHuqmOHfZr374+odEv96n9tNC" crossorigin="anonymous" defer></script>
     <script src="../js/console.js" defer></script>
 </head>
 
@@ -999,7 +999,8 @@
 
     <!-- MODAL DE CONFIGURAÇÕES GERAIS DO APP -->
     <div id="app-settings-modal"
-        class="hidden fixed inset-0 modal-overlay z-[75] flex items-center justify-center p-4 backdrop-blur-xs"
+        class="hidden fixed inset-0 modal-overlay z-[75] flex items-center justify-center p-4"
+        role="dialog" aria-modal="true"
         role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
         <div class="m3-dialog-card w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
             <!-- Header -->
@@ -1421,7 +1422,7 @@
     </div>
 
     <!-- POMODORO TELA DE MICRO-PAUSA (MATERIAL 3 EXPRESSIVE DUAL-STATE) -->
-    <div id="pomodoro-break-overlay" class="hidden fixed inset-0 z-[90] modal-overlay flex items-center justify-center p-4 backdrop-blur-xl bg-slate-950/70 transition-all duration-700 pomodoro-state-running">
+    <div id="pomodoro-break-overlay" class="hidden fixed inset-0 z-[90] modal-overlay flex items-center justify-center p-4 bg-slate-950/75 transition-all duration-700 pomodoro-state-running" role="dialog" aria-modal="true">
         <!-- Ambient beacon rings container (illuminates full screen in red when timer is done) -->
         <div id="pomodoro-done-ambient" class="absolute inset-0 pointer-events-none opacity-0 transition-opacity duration-700 flex items-center justify-center overflow-hidden">
             <div class="pomodoro-beacon-ring w-[140vw] h-[140vw] max-w-[900px] max-h-[900px] rounded-full border-2 border-red-500/55"></div>
@@ -1565,7 +1566,7 @@
 
     <!-- SCANNER MODAL (Mobile Only) -->
     <div id="scanner-modal"
-        class="fixed inset-0 modal-overlay z-[60] hidden bg-black/90 flex flex-col items-center justify-center p-6 backdrop-blur-md">
+        class="fixed inset-0 modal-overlay z-[60] hidden bg-black/90 flex flex-col items-center justify-center p-6" role="dialog" aria-modal="true">
         <div class="w-full max-w-md m3-dialog-card overflow-hidden relative">
             <div class="px-6 py-4 flex justify-between items-center border-b border-[var(--md-sys-color-outline-variant)] bg-[var(--md-sys-color-surface-container-low)]">
                 <h3 class="font-bold text-[var(--md-sys-color-on-surface)]" data-i18n="receive_modal_title">Escanear QR Code</h3>
@@ -1596,7 +1597,7 @@
     </div>
 
     <!-- MODAL DE ZOOM DE IMAGEM (LIGHTBOX) -->
-    <div id="image-zoom-modal" class="hidden fixed inset-0 modal-overlay z-[100] flex items-center justify-center p-4 backdrop-blur-md touch-none overscroll-contain select-none">
+    <div id="image-zoom-modal" class="hidden fixed inset-0 modal-overlay z-[100] flex items-center justify-center p-4 bg-slate-950/85 touch-none overscroll-contain select-none" role="dialog" aria-modal="true">
         <div class="relative max-w-4xl max-h-[90vh] flex flex-col items-center">
             <button id="close-image-zoom-btn" class="absolute -top-10 right-0 z-20 text-white hover:text-gray-300 p-2">
                 <span class="material-symbols-rounded text-3xl leading-none text-white">close</span>

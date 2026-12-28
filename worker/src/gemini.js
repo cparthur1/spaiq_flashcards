@@ -745,6 +745,7 @@ export async function uploadMediaToGeminiFilesApi({
   mimeType,
   displayName = 'uploaded-media',
   contentLength = null,
+  maxBytes = 100 * 1024 * 1024,
   apiKey,
   fetchImpl = fetch
 }) {
@@ -766,17 +767,48 @@ export async function uploadMediaToGeminiFilesApi({
   const startRes = await fetchImpl(uploadBase, {
     method: 'POST',
     headers: startHeaders,
-    body: JSON.stringify({ file: { display_name: String(displayName).slice(0, 120) } })
+    body: JSON.stringify({ file: { display_name: String(displayName).slice(0, 120) } }),
+    signal: AbortSignal.timeout(30000)
   });
 
   if (!startRes.ok) {
     const errText = await startRes.text().catch(() => '');
-    throw new Error(`Falha ao iniciar upload de mídia (${startRes.status}): ${errText.slice(0, 200)}`);
+    console.error(`[Gemini Files API] Start failed (${startRes.status}):`, errText.slice(0, 200));
+    throw new Error(`Falha ao iniciar upload de mídia (${startRes.status}).`);
   }
 
   const uploadUrl = startRes.headers.get('x-goog-upload-url');
   if (!uploadUrl) {
     throw new Error('URL de upload resumável não retornada pela API Gemini.');
+  }
+  let parsedUploadUrl;
+  try {
+    parsedUploadUrl = new URL(uploadUrl);
+  } catch {
+    throw new Error('URL de upload resumável inválida retornada pela API Gemini.');
+  }
+  if (parsedUploadUrl.protocol !== 'https:' || parsedUploadUrl.hostname !== 'generativelanguage.googleapis.com') {
+    throw new Error('URL de upload resumável não autorizada.');
+  }
+
+  // Enforce hard streaming byte cap so chunked transfers without Content-Length cannot exceed maxBytes
+  let boundedBody = bodyStream;
+  if (bodyStream && typeof bodyStream.pipeThrough === 'function' && Number.isFinite(maxBytes) && maxBytes > 0) {
+    let seenBytes = 0;
+    const limiter = new TransformStream({
+      transform(chunk, controller) {
+        const len = chunk?.byteLength ?? chunk?.length ?? 0;
+        seenBytes += len;
+        if (seenBytes > maxBytes) {
+          const sizeErr = new Error('Arquivo excede o limite máximo permitido.');
+          sizeErr.code = 'PAYLOAD_TOO_LARGE';
+          controller.error(sizeErr);
+          return;
+        }
+        controller.enqueue(chunk);
+      }
+    });
+    boundedBody = bodyStream.pipeThrough(limiter);
   }
 
   const putHeaders = {
@@ -788,21 +820,23 @@ export async function uploadMediaToGeminiFilesApi({
     putHeaders['Content-Length'] = String(contentLength);
   }
 
-  const uploadRes = await fetchImpl(uploadUrl, {
+  const uploadRes = await fetchImpl(parsedUploadUrl.toString(), {
     method: 'POST',
     headers: putHeaders,
-    body: bodyStream
+    body: boundedBody,
+    signal: AbortSignal.timeout(120000)
   });
 
   if (!uploadRes.ok) {
     const errText = await uploadRes.text().catch(() => '');
-    throw new Error(`Falha ao enviar arquivo de mídia (${uploadRes.status}): ${errText.slice(0, 200)}`);
+    console.error(`[Gemini Files API] Upload failed (${uploadRes.status}):`, errText.slice(0, 200));
+    throw new Error(`Falha ao enviar arquivo de mídia (${uploadRes.status}).`);
   }
 
   const uploadJson = await uploadRes.json().catch(() => ({}));
   let fileInfo = uploadJson.file || uploadJson;
-  if (!fileInfo?.uri || !fileInfo?.name) {
-    throw new Error('Resposta incompleta da Gemini Files API após upload.');
+  if (!fileInfo?.uri || !fileInfo?.name || !/^files\/[A-Za-z0-9._-]+$/.test(String(fileInfo.name))) {
+    throw new Error('Resposta incompleta ou inválida da Gemini Files API após upload.');
   }
 
   // Poll until ACTIVE for videos that require server-side transcoding/indexing
@@ -812,11 +846,15 @@ export async function uploadMediaToGeminiFilesApi({
     const statusUrl = `${AI_STUDIO_API_BASE}/${fileInfo.name}`;
     const statusRes = await fetchImpl(statusUrl, {
       method: 'GET',
-      headers: { 'x-goog-api-key': apiKey }
+      headers: { 'x-goog-api-key': apiKey },
+      signal: AbortSignal.timeout(15000)
     });
     if (statusRes.ok) {
       const statusData = await statusRes.json().catch(() => ({}));
-      fileInfo = statusData.file || statusData || fileInfo;
+      const nextInfo = statusData.file || statusData;
+      if (nextInfo && typeof nextInfo === 'object') {
+        fileInfo = { ...fileInfo, ...nextInfo };
+      }
     }
   }
 

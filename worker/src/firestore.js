@@ -57,6 +57,26 @@ export async function sha256Hex(value) {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+export const DELETE_FIELD = Symbol.for('spaiq.firestore.deleteField');
+
+function isFirestoreConflictResponse(status, bodyText = '') {
+  if (status === 409 || status === 412) return true;
+  if (status === 400) {
+    try {
+      const parsed = JSON.parse(bodyText);
+      const errStatus = String(parsed?.error?.status || '').toUpperCase();
+      if (errStatus === 'FAILED_PRECONDITION' || errStatus === 'ABORTED' || errStatus === 'ALREADY_EXISTS') {
+        return true;
+      }
+    } catch {
+      if (/\b(?:FAILED_PRECONDITION|ABORTED|ALREADY_EXISTS)\b/.test(bodyText)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Validates Firestore document / user IDs so undefined/null/traversal values can never be read or written.
  */
@@ -65,7 +85,18 @@ export function assertValidFirestoreId(id, label = 'documentId') {
     throw new Error(`Identificador inválido para ${label}`);
   }
   const trimmed = id.trim();
-  if (!trimmed || trimmed === 'undefined' || trimmed === 'null' || trimmed.includes('/') || trimmed.includes('..')) {
+  if (
+    !trimmed ||
+    trimmed.length > 512 ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    trimmed === 'undefined' ||
+    trimmed === 'null' ||
+    trimmed.includes('/') ||
+    trimmed.includes('..') ||
+    /^__.*__$/.test(trimmed) ||
+    /[\x00-\x1F\x7F]/.test(trimmed)
+  ) {
     throw new Error(`Identificador inválido para ${label}`);
   }
   return trimmed;
@@ -91,14 +122,16 @@ export function getServiceAccount(env) {
 export function toFirestoreFields(obj) {
   const fields = {};
   for (const [key, val] of Object.entries(obj)) {
-    if (val === undefined) {
+    if (val === undefined || val === DELETE_FIELD) {
       continue;
     } else if (val === null) {
       fields[key] = { nullValue: null };
     } else if (typeof val === 'boolean') {
       fields[key] = { booleanValue: val };
     } else if (typeof val === 'number') {
-      if (Number.isInteger(val)) {
+      if (!Number.isFinite(val)) {
+        fields[key] = { nullValue: null };
+      } else if (Number.isInteger(val)) {
         fields[key] = { integerValue: val.toString() };
       } else {
         fields[key] = { doubleValue: val };
@@ -210,21 +243,18 @@ export async function updateUserDocument(serviceAccountConfig, uid, fieldsToUpda
     body: JSON.stringify({ fields: firestoreFields })
   });
 
-  if (res.status === 409 || res.status === 412) {
-    const errText = await res.text();
-    const conflictErr = new Error(`Conflito de concorrência ao atualizar usuário no Firestore: ${errText}`);
-    conflictErr.code = 'CONFLICT';
-    throw conflictErr;
-  }
-
-  if (res.status === 404 && !options.updateTime) {
-    // Document does not exist yet; create it directly
-    return await setDocument(serviceAccountConfig, 'users', validUid, fieldsToUpdate, options.exists === false ? { exists: false } : {});
-  }
-
   if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`Erro ao atualizar usuário no Firestore: ${err}`);
+    const errText = await res.text();
+    if (isFirestoreConflictResponse(res.status, errText)) {
+      const conflictErr = new Error(`Conflito de concorrência ao atualizar usuário no Firestore: ${errText}`);
+      conflictErr.code = 'CONFLICT';
+      throw conflictErr;
+    }
+    if (res.status === 404 && !options.updateTime) {
+      // Document does not exist yet; create it directly
+      return await setDocument(serviceAccountConfig, 'users', validUid, fieldsToUpdate, options.exists === false ? { exists: false } : {});
+    }
+    throw new Error(`Erro ao atualizar usuário no Firestore: ${errText}`);
   }
 
   return await res.json();
@@ -409,11 +439,11 @@ export async function clearUserCloudData(serviceAccountConfig, uid) {
 
     await Promise.all(cleanupTasks);
 
-    // Clear cloud slots and data on user document
+    // Clear cloud slots and data on user document (truly delete legacy 'stats' field to satisfy firestore.rules)
     await updateUserDocument(serviceAccountConfig, validUid, {
       deckSlots: [],
       notebookSlot: null,
-      stats: null,
+      stats: DELETE_FIELD,
       settings: null,
       dailyStreak: null,
       activeMode: null,
@@ -487,15 +517,13 @@ export async function setDocument(serviceAccountConfig, collectionName, docId, f
     body: JSON.stringify({ fields: firestoreFields })
   });
 
-  if (res.status === 409 || res.status === 412) {
-    const err = await res.text();
-    const conflictErr = new Error(`Conflito de documento no Firestore (${collectionName}/${docId}): ${err}`);
-    conflictErr.code = 'CONFLICT';
-    throw conflictErr;
-  }
-
   if (!res.ok) {
     const err = await res.text();
+    if (isFirestoreConflictResponse(res.status, err)) {
+      const conflictErr = new Error(`Conflito de documento no Firestore (${collectionName}/${docId}): ${err}`);
+      conflictErr.code = 'CONFLICT';
+      throw conflictErr;
+    }
     throw new Error(`Erro ao gravar documento no Firestore (${collectionName}/${docId}): ${err}`);
   }
 

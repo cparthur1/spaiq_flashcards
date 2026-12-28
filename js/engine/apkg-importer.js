@@ -266,36 +266,159 @@ function decodeHtmlEntities(str) {
 
 function stripStyleAndScriptBlocks(input) {
     if (!input || typeof input !== 'string') return '';
-    let out = input;
-    let prev;
-    do {
-        prev = out;
-        out = out
-            .replace(/<style\b[^>]*>[\s\S]*?<\/style[^>]*>/gi, '')
-            .replace(/<script\b[^>]*>[\s\S]*?<\/script[^>]*>/gi, '')
-            .replace(/<\/?(?:style|script)\b[^>]*>/gi, '');
-    } while (out !== prev);
+    if (typeof DOMParser !== 'undefined') {
+        const doc = new DOMParser().parseFromString(input, 'text/html');
+        doc.querySelectorAll('script, style, iframe, noscript, object, embed').forEach(el => el.remove());
+        return doc.body ? doc.body.innerHTML : '';
+    }
+    // Non-DOM fallback: strip <script>/<style>/<iframe> blocks without brittle regexes
+    const dropTags = new Set(['script', 'style', 'iframe']);
+    let out = '';
+    let i = 0;
+    let activeDrop = null;
+    while (i < input.length) {
+        if (input[i] === '<') {
+            const closeIdx = input.indexOf('>', i + 1);
+            if (closeIdx === -1) break;
+            const rawTag = input.slice(i + 1, closeIdx).trim();
+            const isClosing = rawTag.startsWith('/');
+            const nameMatch = (isClosing ? rawTag.slice(1) : rawTag).match(/^([a-zA-Z0-9]+)/);
+            const tagName = nameMatch ? nameMatch[1].toLowerCase() : '';
+            if (activeDrop) {
+                if (isClosing && tagName === activeDrop) activeDrop = null;
+                i = closeIdx + 1;
+                continue;
+            }
+            if (!isClosing && dropTags.has(tagName)) {
+                activeDrop = tagName;
+                i = closeIdx + 1;
+                continue;
+            }
+            if (isClosing && dropTags.has(tagName)) {
+                i = closeIdx + 1;
+                continue;
+            }
+            out += input.slice(i, closeIdx + 1);
+            i = closeIdx + 1;
+            continue;
+        }
+        if (!activeDrop) out += input[i];
+        i += 1;
+    }
     return out;
+}
+
+function stripDangerousHtmlWithoutDom(input) {
+    // Character-level state machine for non-DOM environments (Node tests / Workers):
+    // strips all HTML tags and drops text inside script/style/iframe/noscript/object/embed blocks.
+    const dropBlockTags = new Set(['script', 'style', 'iframe', 'noscript', 'object', 'embed']);
+    let out = '';
+    let i = 0;
+    const len = input.length;
+    let activeDropTag = null;
+
+    while (i < len) {
+        const ch = input[i];
+        if (ch === '<') {
+            const closeIdx = input.indexOf('>', i + 1);
+            if (closeIdx === -1) break;
+            const rawTag = input.slice(i + 1, closeIdx).trim();
+            const isClosing = rawTag.startsWith('/');
+            const nameMatch = (isClosing ? rawTag.slice(1) : rawTag).match(/^([a-zA-Z0-9]+)/);
+            const tagName = nameMatch ? nameMatch[1].toLowerCase() : '';
+            if (activeDropTag) {
+                if (isClosing && tagName === activeDropTag) {
+                    activeDropTag = null;
+                }
+            } else if (!isClosing && dropBlockTags.has(tagName)) {
+                activeDropTag = tagName;
+            } else if (tagName === 'br' || tagName === 'p' || tagName === 'div' || tagName === 'tr' || /^h[1-6]$/.test(tagName) || tagName === 'blockquote') {
+                out += '\n';
+            } else if (tagName === 'hr') {
+                out += '\n---\n';
+            } else if (tagName === 'li' && !isClosing) {
+                out += '\n- ';
+            } else if (tagName === 'td' || tagName === 'th') {
+                out += isClosing ? ' | ' : ' ';
+            }
+            i = closeIdx + 1;
+            continue;
+        }
+        if (!activeDropTag) {
+            out += ch;
+        }
+        i += 1;
+    }
+    return out;
+}
+
+function serializeDomNodeToMarkdown(node, preserveMarkdown) {
+    if (!node) return '';
+    if (node.nodeType === 3) { // TEXT_NODE
+        return node.nodeValue || '';
+    }
+    if (node.nodeType !== 1) return ''; // ELEMENT_NODE only
+    const tag = node.tagName.toLowerCase();
+    if (['script', 'style', 'iframe', 'noscript', 'object', 'embed', 'link', 'meta'].includes(tag)) {
+        return '';
+    }
+    if (tag === 'br') return '\n';
+    if (tag === 'hr') return '\n---\n';
+
+    let inner = '';
+    for (const child of node.childNodes) {
+        inner += serializeDomNodeToMarkdown(child, preserveMarkdown);
+    }
+
+    if (tag === 'li') return `\n- ${inner.trim()}`;
+    if (tag === 'td' || tag === 'th') return ` ${inner.trim()} | `;
+    if (['p', 'div', 'tr', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(tag)) {
+        return `\n${inner}\n`;
+    }
+    if (preserveMarkdown) {
+        if (tag === 'b' || tag === 'strong') {
+            const cleaned = inner.trim();
+            return cleaned ? `**${cleaned}**` : '';
+        }
+        if (tag === 'i' || tag === 'em') {
+            const cleaned = inner.trim();
+            return cleaned ? `*${cleaned}*` : '';
+        }
+        if (tag === 'code') {
+            const cleaned = inner.trim();
+            return cleaned ? `\`${cleaned}\`` : '';
+        }
+    }
+    return inner;
 }
 
 function extractImageRefsAndCleanMedia(html) {
     if (!html || typeof html !== 'string') return { cleanedHtml: '', imageRefs: [] };
     const imageRefs = [];
     let cleanedHtml = html;
-    let prev;
-    do {
-        prev = cleanedHtml;
-        cleanedHtml = cleanedHtml
-            .replace(/<img\b[^>]*>/gi, (tag) => {
+    if (typeof DOMParser !== 'undefined') {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        doc.querySelectorAll('img').forEach((img) => {
+            const rawSrc = (img.getAttribute('src') || '').trim();
+            if (rawSrc) imageRefs.push(rawSrc);
+            img.remove();
+        });
+        cleanedHtml = doc.body ? doc.body.innerHTML : '';
+    } else {
+        let prev;
+        do {
+            prev = cleanedHtml;
+            cleanedHtml = cleanedHtml.replace(/<img\b[^>]*>/gi, (tag) => {
                 const srcMatch = tag.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
                 const rawSrc = (srcMatch && (srcMatch[1] || srcMatch[2] || srcMatch[3])) || '';
                 if (rawSrc) {
                     imageRefs.push(decodeHtmlEntities(rawSrc.trim()));
                 }
                 return '';
-            })
-            .replace(/\[sound:[^\]]+\]/gi, '');
-    } while (cleanedHtml !== prev);
+            });
+        } while (cleanedHtml !== prev);
+    }
+    cleanedHtml = cleanedHtml.replace(/\[sound:[^\]]+\]/gi, '');
     return { cleanedHtml, imageRefs };
 }
 
@@ -310,51 +433,21 @@ function extractImageRefsAndCleanMedia(html) {
 export function convertAnkiHtmlToText(rawHtml, preserveMarkdown = true) {
     if (!rawHtml || typeof rawHtml !== 'string') return '';
 
-    // Remove blocos perigosos ou estilização interna de templates de forma iterativa
-    let text = stripStyleAndScriptBlocks(rawHtml);
+    // Normaliza tags [latex] e [$] do Anki para KaTeX antes do parsing HTML
+    let normalized = rawHtml
+        .replace(/\[latex\]([\s\S]*?)\[\/latex\]/gi, (_, m) => `$$${m.trim()}$$`)
+        .replace(/\[\$\$\]([\s\S]*?)\[\/\$\$\]/gi, (_, m) => `$$${m.trim()}$$`)
+        .replace(/\[\$\]([\s\S]*?)\[\/\$\]/gi, (_, m) => `$${m.trim()}$`);
 
-    // Normaliza tags [latex] e [$] do Anki para KaTeX
-    text = text.replace(/\[latex\]([\s\S]*?)\[\/latex\]/gi, (_, m) => `$$${m.trim()}$$`);
-    text = text.replace(/\[\$\$\]([\s\S]*?)\[\/\$\$\]/gi, (_, m) => `$$${m.trim()}$$`);
-    text = text.replace(/\[\$\]([\s\S]*?)\[\/\$\]/gi, (_, m) => `$${m.trim()}$`);
-
-    // Separa quebras estruturais
-    text = text.replace(/<hr\b[^>]*>/gi, '\n---\n');
-    text = text.replace(/<br\s*\/?>/gi, '\n');
-    text = text.replace(/<\/(?:p|div|tr|h[1-6]|blockquote)>/gi, '\n');
-    text = text.replace(/<(?:p|div|h[1-6])\b[^>]*>/gi, '\n');
-    text = text.replace(/<t[dh]\b[^>]*>/gi, ' ');
-    text = text.replace(/<\/t[dh]>/gi, ' | ');
-
-    // Listas
-    text = text.replace(/<li\b[^>]*>/gi, '\n- ');
-    text = text.replace(/<\/li>/gi, '');
-
-    if (preserveMarkdown) {
-        text = text.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner) => {
-            const cleaned = inner.trim();
-            return cleaned ? `**${cleaned}**` : '';
-        });
-        text = text.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner) => {
-            const cleaned = inner.trim();
-            return cleaned ? `*${cleaned}*` : '';
-        });
-        text = text.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
-            const cleaned = inner.trim();
-            return cleaned ? `\`${cleaned}\`` : '';
-        });
+    let text;
+    if (typeof DOMParser !== 'undefined') {
+        const doc = new DOMParser().parseFromString(normalized, 'text/html');
+        text = doc.body ? serializeDomNodeToMarkdown(doc.body, preserveMarkdown) : '';
+    } else {
+        text = decodeHtmlEntities(stripDangerousHtmlWithoutDom(normalized));
     }
 
-    // Remove qualquer tag HTML restante com segurança (iterativamente contra aninhamento)
-    let prev;
-    do {
-        prev = text;
-        text = text.replace(/<[^<>]*>/g, '');
-    } while (text !== prev);
-    text = text.replace(/[<>]/g, '');
-
-    text = decodeHtmlEntities(text);
-    // Remove quaisquer colchetes angulares remanescentes pós-decodificação de entidades
+    // Remove quaisquer colchetes angulares remanescentes pós-extração
     text = text.replace(/[<>]/g, '');
     // Limpa espaços horizontais excessivos e linhas em branco repetidas
     text = text
