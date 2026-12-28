@@ -93,6 +93,19 @@ export function resolveModelCandidates(model, fallbackTier = 'flash') {
 }
 
 const GEMINI_CONNECT_TIMEOUT_MS = 45000;
+const GEMINI_VIDEO_CONNECT_TIMEOUT_MS = 180000;
+
+function hasHeavyMediaPart(contents) {
+  if (!Array.isArray(contents)) return false;
+  return contents.some(turn =>
+    Array.isArray(turn?.parts) && turn.parts.some(p => {
+      if (!p || typeof p !== 'object') return false;
+      if (p.fileData?.fileUri) return true;
+      const mime = String(p.inlineData?.mimeType || '').toLowerCase();
+      return mime.startsWith('video/') || mime.startsWith('audio/');
+    })
+  );
+}
 
 async function fetchGeminiWithConnectTimeout(fetchImpl, url, init, timeoutMs = GEMINI_CONNECT_TIMEOUT_MS) {
   if (init?.signal || typeof AbortController === 'undefined') {
@@ -198,6 +211,9 @@ export async function callGemini({
     'Content-Type': 'application/json',
     'x-goog-api-key': apiKey || ''
   };
+  const connectTimeoutMs = hasHeavyMediaPart(normalizedContents)
+    ? GEMINI_VIDEO_CONNECT_TIMEOUT_MS
+    : GEMINI_CONNECT_TIMEOUT_MS;
 
   let lastStatus = 500;
   let lastErrorText = '';
@@ -220,7 +236,7 @@ export async function callGemini({
       method: 'POST',
       headers,
       body: JSON.stringify(reqBody)
-    });
+    }, connectTimeoutMs);
 
     if (response.ok) {
       return await buildGeminiSuccessResponse(response, stream);
@@ -239,7 +255,7 @@ export async function callGemini({
         method: 'POST',
         headers,
         body: JSON.stringify(fallbackBody)
-      });
+      }, connectTimeoutMs);
       if (retryRes.ok) {
         return await buildGeminiSuccessResponse(retryRes, stream);
       }

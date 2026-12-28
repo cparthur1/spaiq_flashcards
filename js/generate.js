@@ -73,6 +73,127 @@ const modal21FilesCount = document.getElementById('modal-2-1-files-count');
 const modal21IconsContainer = document.getElementById('modal-2-1-icons-container');
 const modal21FileChips = document.getElementById('modal-2-1-file-chips');
 let modal21SelectedFiles = [];
+const modal21PreparedParts = new Map();
+
+function getModal21FileKey(file) {
+    return `${file?.name || ''}::${file?.size || 0}::${file?.lastModified || 0}`;
+}
+
+function updateModal21UploadSubmitState() {
+    if (!submitModal21Btn) return;
+    const files = modal21SelectedFiles;
+    if (files.length === 0) {
+        submitModal21Btn.disabled = false;
+        if (modal21Spinner) modal21Spinner.classList.add('hidden');
+        if (modal21LoadingMsg) modal21LoadingMsg.classList.add('hidden');
+        return;
+    }
+
+    let preparingCount = 0;
+    let readyCount = 0;
+    for (const file of files) {
+        const entry = modal21PreparedParts.get(getModal21FileKey(file));
+        if (!entry || entry.status === 'preparing') {
+            preparingCount++;
+        } else if (entry.status === 'ready') {
+            readyCount++;
+        }
+    }
+
+    if (preparingCount > 0) {
+        submitModal21Btn.disabled = true;
+        if (modal21Spinner) modal21Spinner.classList.remove('hidden');
+        if (modal21LoadingMsg) {
+            modal21LoadingMsg.textContent = t('materials_uploading_btn_wait', { ready: readyCount, total: files.length });
+            modal21LoadingMsg.classList.remove('hidden');
+        }
+    } else {
+        submitModal21Btn.disabled = false;
+        if (modal21Spinner) modal21Spinner.classList.add('hidden');
+        if (modal21LoadingMsg) modal21LoadingMsg.classList.add('hidden');
+    }
+}
+
+async function prepareSingleModal21File(file, { authToken = null, turnstileToken = '', onStatus = null } = {}) {
+    const ext = getFileExtension(file.name);
+    if (isVideoFile(file)) {
+        return await processVideoForGemini(file, {
+            backendUrl: BACKEND_URL,
+            authToken,
+            turnstileToken,
+            onStatus
+        });
+    } else if (ext === 'pptx') {
+        const pptxText = await extractTextFromPPTX(file);
+        if (pptxText) return [{ text: pptxText }];
+    } else if (ext === 'docx' || ext === 'doc' || ext === 'txt') {
+        try {
+            const text = await extractTextFromFile(file);
+            if (text) return [{ text }];
+        } catch (e) {
+            console.warn("Falha ao extrair texto de " + file.name + ":", e);
+        }
+    } else if (file.type === 'application/pdf' && file.size > 5 * 1024 * 1024) {
+        try {
+            const compressed = await compressPDFWithWorker(file);
+            const compFile = new File([compressed], file.name, { type: 'application/pdf' });
+            return [await fileToGenerativePart(compFile)];
+        } catch (e) {
+            console.warn("Falha ao comprimir PDF:", e);
+        }
+    }
+    return [await fileToGenerativePart(file)];
+}
+
+function startPreparingModal21File(file) {
+    const key = getModal21FileKey(file);
+    const existing = modal21PreparedParts.get(key);
+    if (existing && (existing.status === 'ready' || existing.status === 'preparing')) {
+        return existing.promise;
+    }
+
+    const entry = {
+        status: 'preparing',
+        parts: null,
+        error: null,
+        promise: null,
+        statusText: t('material_uploading_short')
+    };
+    modal21PreparedParts.set(key, entry);
+
+    entry.promise = (async () => {
+        try {
+            const token = await getCurrentUserToken().catch(() => null);
+            let turnstileToken = '';
+            if (!token) {
+                turnstileToken = await resolveGuestTurnstileToken().catch(() => '');
+            }
+            const parts = await prepareSingleModal21File(file, {
+                authToken: token,
+                turnstileToken,
+                onStatus: (msg) => {
+                    entry.statusText = msg;
+                    if (modal21LoadingMsg && submitModal21Btn?.disabled) {
+                        modal21LoadingMsg.textContent = msg;
+                    }
+                }
+            });
+            entry.status = 'ready';
+            entry.parts = parts;
+            entry.statusText = t('material_ready_short');
+        } catch (err) {
+            entry.status = 'error';
+            entry.error = err?.message || 'Erro ao enviar arquivo';
+            entry.statusText = t('material_error_short');
+            console.warn('[Modal 2.1 Pre-upload] Falha em', file.name, err);
+        } finally {
+            renderModal21FilesUI();
+            updateModal21UploadSubmitState();
+        }
+    })();
+
+    return entry.promise;
+}
 const modal21Prompt = document.getElementById('modal-2-1-prompt');
 const modal21Error = document.getElementById('modal-2-1-error');
 const modal21LoadingMsg = document.getElementById('modal-2-1-loading-msg');
@@ -963,21 +1084,52 @@ function renderModal21FilesUI() {
         modal21FileChips.classList.remove('hidden');
         files.forEach((file, idx) => {
             const ext = getFileExtension(file.name);
+            const prepEntry = modal21PreparedParts.get(getModal21FileKey(file));
+            const prepStatus = prepEntry?.status || 'idle';
+
             const chip = document.createElement('div');
-            chip.className = 'inline-flex items-center gap-2 max-w-full bg-purple-50 border border-purple-200/90 text-purple-950 rounded-xl pl-2.5 pr-1.5 py-1.5 text-xs shadow-2xs';
+            if (prepStatus === 'ready') {
+                chip.className = 'inline-flex items-center gap-2 max-w-full bg-emerald-50 border border-emerald-200/90 text-emerald-950 rounded-xl pl-2.5 pr-1.5 py-1.5 text-xs shadow-2xs transition-colors';
+            } else if (prepStatus === 'error') {
+                chip.className = 'inline-flex items-center gap-2 max-w-full bg-red-50 border border-red-200/90 text-red-950 rounded-xl pl-2.5 pr-1.5 py-1.5 text-xs shadow-2xs transition-colors';
+            } else {
+                chip.className = 'inline-flex items-center gap-2 max-w-full bg-purple-50 border border-purple-200/90 text-purple-950 rounded-xl pl-2.5 pr-1.5 py-1.5 text-xs shadow-2xs transition-colors';
+            }
 
             const iconSpan = document.createElement('span');
-            iconSpan.className = 'material-symbols-rounded text-base text-purple-600 flex-shrink-0 select-none';
-            iconSpan.textContent = getFileMaterialIcon(ext);
+            if (prepStatus === 'preparing') {
+                iconSpan.className = 'material-symbols-rounded text-base text-[#3b82f7] flex-shrink-0 select-none animate-spin';
+                iconSpan.textContent = 'progress_activity';
+            } else if (prepStatus === 'ready') {
+                iconSpan.className = 'material-symbols-rounded text-base text-emerald-600 flex-shrink-0 select-none';
+                iconSpan.textContent = 'check_circle';
+            } else if (prepStatus === 'error') {
+                iconSpan.className = 'material-symbols-rounded text-base text-red-600 flex-shrink-0 select-none';
+                iconSpan.textContent = 'error';
+                chip.title = prepEntry?.error || '';
+            } else {
+                iconSpan.className = 'material-symbols-rounded text-base text-purple-600 flex-shrink-0 select-none';
+                iconSpan.textContent = getFileMaterialIcon(ext);
+            }
 
             const nameSpan = document.createElement('span');
-            nameSpan.className = 'font-semibold truncate max-w-[165px] sm:max-w-[210px]';
+            nameSpan.className = 'font-semibold truncate max-w-[140px] sm:max-w-[185px]';
             nameSpan.textContent = file.name;
             nameSpan.title = file.name;
 
             const sizeSpan = document.createElement('span');
-            sizeSpan.className = 'text-[10px] font-medium text-purple-600/90 flex-shrink-0';
-            sizeSpan.textContent = formatFileSizeShort(file.size);
+            sizeSpan.className = prepStatus === 'ready'
+                ? 'text-[10px] font-medium text-emerald-700/90 flex-shrink-0'
+                : prepStatus === 'error'
+                    ? 'text-[10px] font-medium text-red-700/90 flex-shrink-0'
+                    : 'text-[10px] font-medium text-purple-600/90 flex-shrink-0';
+            sizeSpan.textContent = prepStatus === 'preparing'
+                ? t('material_uploading_short')
+                : prepStatus === 'ready'
+                    ? `${formatFileSizeShort(file.size)} · ${t('material_ready_short')}`
+                    : prepStatus === 'error'
+                        ? t('material_error_short')
+                        : formatFileSizeShort(file.size);
 
             const removeBtn = document.createElement('button');
             removeBtn.type = 'button';
@@ -988,15 +1140,18 @@ function renderModal21FilesUI() {
             removeBtn.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                modal21SelectedFiles.splice(idx, 1);
+                const [removed] = modal21SelectedFiles.splice(idx, 1);
+                if (removed) modal21PreparedParts.delete(getModal21FileKey(removed));
                 if (modal21Error) modal21Error.textContent = '';
                 renderModal21FilesUI();
+                updateModal21UploadSubmitState();
             });
 
             chip.append(iconSpan, nameSpan, sizeSpan, removeBtn);
             modal21FileChips.appendChild(chip);
         });
     }
+    updateModal21UploadSubmitState();
 }
 
 /**
@@ -2806,6 +2961,7 @@ cardMode21.addEventListener('click', () => {
     modal21Error.textContent = '';
     modal21Files.value = '';
     modal21SelectedFiles = [];
+    modal21PreparedParts.clear();
     renderModal21FilesUI();
     updateModal21LanguageUI();
     resetModal21LanguageSelection();
@@ -2837,6 +2993,10 @@ modal21Files.addEventListener('change', () => {
     }
 
     modal21SelectedFiles = merged;
+    // Pre-upload and prepare every newly selected file right away before the user submits
+    for (const f of merged) {
+        startPreparingModal21File(f);
+    }
     renderModal21FilesUI();
 });
 
@@ -3065,46 +3225,23 @@ Retorne EXCLUSIVAMENTE o array JSON ([]) contendo os flashcards estruturados con
 
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
-            updateGeneratingStatus(t('processing_file_progress', { current: i + 1, total: files.length, name: file.name }));
-            const ext = getFileExtension(file.name);
-            if (isVideoFile(file)) {
-                const videoParts = await processVideoForGemini(file, {
-                    backendUrl: BACKEND_URL,
-                    authToken: token,
-                    turnstileToken: guestTurnstileToken,
-                    onStatus: (msg) => updateGeneratingStatus(msg)
-                });
-                parts.push(...videoParts);
-                continue;
-            } else if (ext === 'pptx') {
-                const pptxText = await extractTextFromPPTX(file);
-                if (pptxText) {
-                    parts.push({ text: pptxText });
-                    continue;
-                }
-            } else if (ext === 'docx' || ext === 'doc' || ext === 'txt') {
-                try {
-                    const text = await extractTextFromFile(file);
-                    if (text) {
-                        parts.push({ text });
-                        continue;
-                    }
-                } catch (e) {
-                    console.warn("Falha ao extrair texto de " + file.name + ":", e);
-                }
-            } else if (file.type === 'application/pdf' && file.size > 5 * 1024 * 1024) {
-                try {
-                    const compressed = await compressPDFWithWorker(file);
-                    const compFile = new File([compressed], file.name, { type: 'application/pdf' });
-                    const part = await fileToGenerativePart(compFile);
-                    parts.push(part);
-                    continue;
-                } catch (e) {
-                    console.warn("Falha ao comprimir PDF:", e);
-                }
+            const key = getModal21FileKey(file);
+            const prepEntry = modal21PreparedParts.get(key);
+            if (prepEntry?.status === 'preparing' && prepEntry.promise) {
+                updateGeneratingStatus(t('processing_file_progress', { current: i + 1, total: files.length, name: file.name }));
+                await prepEntry.promise;
             }
-            const part = await fileToGenerativePart(file);
-            parts.push(part);
+            if (prepEntry?.status === 'ready' && Array.isArray(prepEntry.parts) && prepEntry.parts.length > 0) {
+                parts.push(...prepEntry.parts);
+                continue;
+            }
+            updateGeneratingStatus(t('processing_file_progress', { current: i + 1, total: files.length, name: file.name }));
+            const fileParts = await prepareSingleModal21File(file, {
+                authToken: token,
+                turnstileToken: guestTurnstileToken,
+                onStatus: (msg) => updateGeneratingStatus(msg)
+            });
+            parts.push(...fileParts);
         }
 
         updateGeneratingStatus(t('connecting_gemini_generating'));
