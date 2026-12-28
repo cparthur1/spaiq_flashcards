@@ -245,7 +245,7 @@ export function sanitizeImageUrl(url) {
         lower.startsWith('https://') ||
         lower.startsWith('blob:') ||
         /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp|ico);base64,[a-z0-9+/=\s]+$/i.test(trimmed) ||
-        /^(?:\.\.?\/)?assets\/[a-zA-Z0-9_./-]+$/.test(trimmed)
+        /^(?:\.\.?\/)?assets\/[a-zA-Z0-9_./ -]+$/.test(trimmed)
     ) {
         return trimmed.replace(/[<"']/g, '');
     }

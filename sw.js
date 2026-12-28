@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Arthur <arthur.paludo.c@gmail.com>
  */
 
-const CACHE_NAME = 'flashcards-v15.77'; // Increment version to trigger update
+const CACHE_NAME = 'flashcards-v15.78'; // Increment version to trigger update
 
 const BASE_PATH = self.registration && self.registration.scope 
   ? new URL(self.registration.scope).pathname.replace(/\/$/, '') 
@@ -36,6 +36,7 @@ const RAW_ASSETS = [
   '/assets/img/trophy.svg',
   '/assets/img/pro_avatar_ring.png',
   '/assets/img/pro_tier_wave.svg',
+  '/assets/img/select_all.svg',
   '/js/i18n.js',
   '/js/dialogs.js',
   '/js/tutorial.js',
