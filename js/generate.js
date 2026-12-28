@@ -1096,20 +1096,26 @@ function renderModal21FilesUI() {
                 chip.className = 'inline-flex items-center gap-2 max-w-full bg-purple-50 border border-purple-200/90 text-purple-950 rounded-xl pl-2.5 pr-1.5 py-1.5 text-xs shadow-2xs transition-colors';
             }
 
-            const iconSpan = document.createElement('span');
+            let iconEl;
             if (prepStatus === 'preparing') {
-                iconSpan.className = 'material-symbols-rounded text-base text-[#3b82f7] flex-shrink-0 select-none animate-spin';
-                iconSpan.textContent = 'progress_activity';
-            } else if (prepStatus === 'ready') {
-                iconSpan.className = 'material-symbols-rounded text-base text-emerald-600 flex-shrink-0 select-none';
-                iconSpan.textContent = 'check_circle';
-            } else if (prepStatus === 'error') {
-                iconSpan.className = 'material-symbols-rounded text-base text-red-600 flex-shrink-0 select-none';
-                iconSpan.textContent = 'error';
-                chip.title = prepEntry?.error || '';
+                iconEl = document.createElement('m3-loading-indicator');
+                iconEl.setAttribute('size', '16px');
+                iconEl.setAttribute('aria-hidden', 'true');
+                iconEl.className = 'flex-shrink-0';
+                iconEl.style.setProperty('--m3-loading-indicator-color', '#9333ea');
             } else {
-                iconSpan.className = 'material-symbols-rounded text-base text-purple-600 flex-shrink-0 select-none';
-                iconSpan.textContent = getFileMaterialIcon(ext);
+                iconEl = document.createElement('span');
+                if (prepStatus === 'ready') {
+                    iconEl.className = 'material-symbols-rounded text-base text-emerald-600 flex-shrink-0 select-none';
+                    iconEl.textContent = 'check_circle';
+                } else if (prepStatus === 'error') {
+                    iconEl.className = 'material-symbols-rounded text-base text-red-600 flex-shrink-0 select-none';
+                    iconEl.textContent = 'error';
+                    chip.title = prepEntry?.error || '';
+                } else {
+                    iconEl.className = 'material-symbols-rounded text-base text-purple-600 flex-shrink-0 select-none';
+                    iconEl.textContent = getFileMaterialIcon(ext);
+                }
             }
 
             const nameSpan = document.createElement('span');
@@ -1147,7 +1153,7 @@ function renderModal21FilesUI() {
                 updateModal21UploadSubmitState();
             });
 
-            chip.append(iconSpan, nameSpan, sizeSpan, removeBtn);
+            chip.append(iconEl, nameSpan, sizeSpan, removeBtn);
             modal21FileChips.appendChild(chip);
         });
     }
