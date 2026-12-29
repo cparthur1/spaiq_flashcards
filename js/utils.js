@@ -392,10 +392,18 @@ export function compressImageFile(imageInput, maxDimension = 800, quality = 0.85
             canvas.width = width;
             canvas.height = height;
             const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
             ctx.drawImage(img, 0, 0, width, height);
 
-            const dataUrl = canvas.toDataURL('image/jpeg', quality);
-            resolve(dataUrl);
+            import('./squoosh-codec.js')
+                .then(({ encodeCanvasJpegWithSquoosh }) => encodeCanvasJpegWithSquoosh(canvas, quality))
+                .then((squooshDataUrl) => {
+                    resolve(squooshDataUrl || canvas.toDataURL('image/jpeg', quality));
+                })
+                .catch(() => {
+                    resolve(canvas.toDataURL('image/jpeg', quality));
+                });
         };
 
         if (typeof imageInput === 'string') {

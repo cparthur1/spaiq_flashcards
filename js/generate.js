@@ -1759,7 +1759,7 @@ async function fileToGenerativePart(file) {
     let sourceBlob = file;
     const ext = getFileExtension(file.name);
     let mime = file.type;
-    if (mime && mime.startsWith('image/') && mime !== 'image/gif' && file.size > 1500000) {
+    if (mime && mime.startsWith('image/') && mime !== 'image/gif' && file.size > 400000) {
         try {
             const compressedDataUrl = await compressImageFile(file, 1600, 0.85);
             if (compressedDataUrl && compressedDataUrl.startsWith('data:image/')) {
