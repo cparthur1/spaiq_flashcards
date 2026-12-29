@@ -7384,6 +7384,34 @@ function resolveTextSelectionTarget(range) {
     return null;
 }
 
+function getFillInputSelection() {
+    const activeEl = document.activeElement;
+    if (!activeEl || activeEl.tagName !== 'INPUT') return null;
+    if (!activeEl.classList?.contains('fill-blank-input')) return null;
+    if (!activeEl.readOnly) return null;
+    if (!questionCard || !questionCard.contains(activeEl)) return null;
+
+    const start = activeEl.selectionStart;
+    const end = activeEl.selectionEnd;
+    if (typeof start !== 'number' || typeof end !== 'number' || start === end) return null;
+
+    const selectedText = String(activeEl.value || '').slice(start, end).trim();
+    if (!selectedText) return null;
+
+    const proxyRange = {
+        getBoundingClientRect: () => activeEl.getBoundingClientRect(),
+        toString: () => selectedText,
+        cloneRange: function () { return this; }
+    };
+
+    return {
+        range: proxyRange,
+        field: 'readonly-answer',
+        container: activeEl,
+        canHighlight: false
+    };
+}
+
 function getActiveTextSelection() {
     const sel = window.getSelection();
     if (sel && sel.rangeCount > 0 && !sel.isCollapsed && sel.toString().trim().length > 0) {
@@ -7392,6 +7420,11 @@ function getActiveTextSelection() {
         if (resolved) {
             return { range: range.cloneRange(), ...resolved };
         }
+    }
+
+    const fillSel = getFillInputSelection();
+    if (fillSel) {
+        return fillSel;
     }
 
     if (activeHighlightRange && activeHighlightField && textHighlightPopup && !textHighlightPopup.classList.contains('hidden')) {
@@ -7612,6 +7645,20 @@ function handleTextSelection(e) {
 
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+        const fillSel = getFillInputSelection();
+        if (fillSel) {
+            activeHighlightRange = fillSel.range;
+            activeHighlightField = fillSel.field;
+            activeHighlightContainer = fillSel.container;
+            activeHighlightCanHighlight = fillSel.canHighlight;
+
+            if (chatInput && document.activeElement === chatInput) {
+                chatInput.blur();
+            }
+
+            showHighlightPopup(fillSel.range, false, false);
+            return;
+        }
         if (!isInteractingWithPopup) {
             hideHighlightPopup();
         }
@@ -8025,7 +8072,7 @@ function onSelectionChange() {
     if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
         const sel = window.getSelection();
         const hasCardSelection = sel && sel.rangeCount > 0 && !sel.isCollapsed && Boolean(resolveTextSelectionTarget(sel.getRangeAt(0)));
-        if (!hasCardSelection) {
+        if (!hasCardSelection && !getFillInputSelection()) {
             return;
         }
     }

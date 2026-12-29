@@ -2791,7 +2791,8 @@ mark.card-hl-red {
 }
 
 .fill-blank-input:read-only {
-    cursor: default;
+    cursor: text;
+    -webkit-user-select: text;
     user-select: text;
 }
 
