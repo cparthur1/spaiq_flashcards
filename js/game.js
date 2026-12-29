@@ -7361,6 +7361,16 @@ function resolveTextSelectionTarget(range) {
         return { field: 'readonly-answer', container: mcAnswerArea, canHighlight: false };
     }
 
+    // 6.5. Select-all options during review/correction stage — AI definition popup
+    if (isInside(selectAllOptionsGrid) && !selectAllAnswerArea?.classList.contains('hidden')) {
+        const isReviewingSelectAll = isBeingCorrected
+            || Boolean(currentQuestion?.isBeingCorrected)
+            || Boolean(selectAllOptionsGrid?.querySelector('.sa-option-btn:disabled'));
+        if (isReviewingSelectAll) {
+            return { field: 'readonly-answer', container: selectAllOptionsGrid, canHighlight: false };
+        }
+    }
+
     // 7. Image arrows revealed answer labels — AI definition popup
     if (isInside(imageArrowsInputsList) && !imageArrowsAnswerArea?.classList.contains('hidden')) {
         return { field: 'readonly-answer', container: imageArrowsInputsList, canHighlight: false };
