@@ -1,6 +1,39 @@
 /*! SPDX-License-Identifier: GPL-2.0-only */
 /*! Copyright (C) 2026 Arthur <arthur.paludo.c@gmail.com> */
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss" source(none);
+
+@source "../index.html";
+@source "../pages";
+@source "../js";
+
+/* Enforce class mode so Tailwind never activates dark theme via prefers-color-scheme */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-gray-700: #374151;
+  --color-gray-750: #2d3748;
+  --color-gray-800: #1f2937;
+  --color-gray-900: #111827;
+
+  --radius-xs: 0.125rem;
+
+  --shadow-2xs: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+}
+
+/* Preserve Tailwind v3 default border color and button cursor UX */
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}

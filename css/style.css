@@ -150,6 +150,7 @@
    MATERIAL 3 RIPPLE SYSTEM
    ========================================================================== */
 
+@layer components {
 button,
 .m3-btn-expressive,
 .tab-btn,
@@ -157,6 +158,7 @@ button,
 [role="button"],
 .ripple-surface {
   position: relative;
+}
 }
 
 .m3-ripple-host {
@@ -430,9 +432,11 @@ html:active-view-transition-type(fade-through)::view-transition-new(m3-view-cont
   animation: m3-fade-through-in var(--md-sys-motion-duration-medium3) var(--md-sys-motion-easing-emphasized-decelerate) both;
 }
 
-/* Material Symbols Helper (zero-specificity default font-size so Tailwind text-* utilities always win) */
+/* Material Symbols Helper (in components layer so Tailwind text-* utilities always win) */
+@layer components {
 :where(.material-symbols-rounded) {
   font-size: 24px;
+}
 }
 
 .material-symbols-rounded {
@@ -458,7 +462,8 @@ body {
     color: var(--md-sys-color-on-background);
 }
 
-/* Material 3 Expressive Component Utilities (0,0,1 beats Tailwind Preflight while still letting 0,1,0 Tailwind utilities override cleanly) */
+/* Material 3 Expressive Component Utilities (in components layer so Tailwind utilities override cleanly) */
+@layer components {
 :where(.m3-card-expressive) {
     background-color: var(--md-sys-color-surface-container-lowest);
     border: 1px solid var(--md-sys-color-outline-variant);
@@ -472,12 +477,14 @@ body {
 :where(.m3-card-expressive):hover {
     box-shadow: var(--md-sys-elevation-level-3);
 }
+}
 
 /* Static gameplay card container must not elevate on hover */
 #game-container.m3-card-expressive:hover {
     box-shadow: var(--md-sys-elevation-level-2);
 }
 
+@layer components {
 button:where(.m3-btn-expressive),
 a:where(.m3-btn-expressive),
 :where(.m3-btn-expressive) {
@@ -579,6 +586,7 @@ a:where(.m3-btn-text):hover:not(:disabled),
     box-shadow: none;
     transform: none;
 }
+}
 
 /* ==========================================================================
    MATERIAL DESIGN 3 EXPRESSIVE CONNECTED BUTTON GROUPS
@@ -595,6 +603,7 @@ a:where(.m3-btn-text):hover:not(:disabled),
     width: 100%;
 }
 
+@layer components {
 button:where(.m3-btn-group-item),
 a:where(.m3-btn-group-item),
 :where(.m3-btn-group-item) {
@@ -621,6 +630,7 @@ a:where(.m3-btn-group-item),
         background-color 180ms var(--md-sys-motion-easing-standard),
         box-shadow 200ms var(--md-sys-motion-easing-standard),
         filter 180ms ease;
+}
 }
 
 .m3-btn-group > .m3-btn-group-item:first-child {
@@ -1003,8 +1013,10 @@ a:where(.m3-btn-group-item),
     transform: scale(0.9);
 }
 
+@layer components {
 :where(.modal-overlay) {
     background-color: rgba(0, 0, 0, 0.5);
+}
 }
 
 /* Modal Inner Card Physical Entrance Animation (M3 Shared Axis Z / Elevate) */
