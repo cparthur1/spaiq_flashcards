@@ -3284,7 +3284,7 @@ Retorne EXCLUSIVAMENTE o array JSON ([]) contendo os flashcards estruturados con
                 systemInstruction: { parts: [{ text: generationSystemInstruction }] },
                 generationConfig: {
                     thinkingConfig: {
-                        thinkingLevel: "MEDIUM",
+                        thinkingLevel: "HIGH",
                         includeThoughts: true
                     },
                     responseMimeType: "application/json"
