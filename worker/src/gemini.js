@@ -16,7 +16,7 @@ function isForbiddenGemini2Model(name) {
 
 /**
  * Resolves any requested model name or logical tier alias against `worker/src/ai-models.json`.
- * Strictly rejects any Gemini 2.x model and maps legacy aliases (e.g. `gemini-flash-latest`)
+ * Strictly rejects any Gemini 2.x model and maps legacy aliases (e.g. `gemini-helium`)
  * to the currently configured models.
  */
 export function resolveModelConfig(requestedModel, fallbackTier = 'flashLite', { allowDecision = false } = {}) {
@@ -30,7 +30,7 @@ export function resolveModelConfig(requestedModel, fallbackTier = 'flashLite', {
       return { tier: 'decision', model: decisionModel, candidates: [decisionModel] };
     }
     const safeTier = tierKey === 'flash' ? 'flash' : 'flashLite';
-    const primary = models[safeTier] || (safeTier === 'flash' ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite');
+    const primary = models[safeTier] || (safeTier === 'flash' ? 'gemini-helium' : 'gemini-3.5-flash-lite');
     const rawFallbacks = Array.isArray(fallbacks[safeTier]) && fallbacks[safeTier].length > 0
       ? fallbacks[safeTier]
       : [primary];
@@ -69,7 +69,7 @@ export function resolveModelConfig(requestedModel, fallbackTier = 'flashLite', {
   }
 
   // Fallback tier (supports passing either 'flash'/'flashLite' or an alias/model name)
-  const normalizedFallbackTier = (fallbackTier === 'flash' || fallbackTier === 'gemini-flash-latest' || fallbackTier === models.flash)
+  const normalizedFallbackTier = (fallbackTier === 'flash' || fallbackTier === 'gemini-helium' || fallbackTier === models.flash)
     ? 'flash'
     : 'flashLite';
   return resolveTier(normalizedFallbackTier);
@@ -501,12 +501,12 @@ async function forwardGeminiSseBody({ body, controller, encoder, onChunkText }) 
 }
 
 /**
- * Runs streaming deck generation with gemini-flash-latest and, when < 100 playable cards,
+ * Runs streaming deck generation with gemini-helium and, when < 100 playable cards,
  * audits material coverage with gemini-flash-lite-latest and continues the same
- * gemini-flash-latest chat to complement any missing/under-covered topics.
+ * gemini-helium chat to complement any missing/under-covered topics.
  */
 export async function callGeminiWithCoverageAudit({
-  model = AI_MODELS_CONFIG.models?.flash || 'gemini-3.8-flash',
+  model = AI_MODELS_CONFIG.models?.flash || 'gemini-helium',
   contents,
   systemInstruction,
   generationConfig,
@@ -655,7 +655,7 @@ export async function callGeminiWithCoverageAudit({
 
               const baseTurns = Array.isArray(contents) ? contents : [contents];
               const phase3Res = await callGemini({
-                model: AI_MODELS_CONFIG.models?.flash || 'gemini-3.8-flash',
+                model: AI_MODELS_CONFIG.models?.flash || 'gemini-helium',
                 contents: [
                   ...baseTurns,
                   { role: 'model', parts: [{ text: initialFullText }] },

@@ -556,27 +556,27 @@ test('ai-models.json config resolves Gemini 3.5/3.8/decision-1, strictly blocks 
   assert.equal(isVertexExpressProvider('AQ.dummy-key', 'aistudio'), false);
 
   assert.deepEqual(resolveModelCandidates('flash'), [
-    'gemini-3.8-flash',
+    'gemini-helium',
     'gemini-3.5-flash-lite'
   ]);
-  assert.deepEqual(resolveModelCandidates('gemini-flash-latest'), [
-    'gemini-3.8-flash',
+  assert.deepEqual(resolveModelCandidates('gemini-helium'), [
+    'gemini-helium',
     'gemini-3.5-flash-lite'
   ]);
   assert.deepEqual(resolveModelCandidates('flash-lite'), [
     'gemini-3.5-flash-lite',
-    'gemini-3.8-flash'
+    'gemini-helium'
   ]);
   assert.deepEqual(resolveModelCandidates('gemini-flash-lite-latest'), [
     'gemini-3.5-flash-lite',
-    'gemini-3.8-flash'
+    'gemini-helium'
   ]);
   assert.equal(resolveModelConfig('gemini-decision-1', 'flashLite', { allowDecision: true }).model, 'gemini-decision-1');
 
   // Strictly reject any Gemini 2.x models — never allow them to pass through
   for (const forbidden of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite']) {
     const resolvedFlash = resolveModelConfig(forbidden, 'flash');
-    assert.equal(resolvedFlash.model, 'gemini-3.8-flash');
+    assert.equal(resolvedFlash.model, 'gemini-helium');
     assert.equal(resolvedFlash.candidates.some(m => m.startsWith('gemini-2')), false);
 
     const resolvedLite = resolveModelConfig(forbidden, 'flashLite');
@@ -611,7 +611,7 @@ test('ai-models.json config resolves Gemini 3.5/3.8/decision-1, strictly blocks 
 
   assert.equal(res.status, 200);
   assert.equal(seenCalls.length, 2);
-  assert.equal(seenCalls[0].url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:generateContent');
+  assert.equal(seenCalls[0].url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-helium:generateContent');
   assert.equal(seenCalls[0].url.includes('AQ.fake-vertex-key'), false);
   assert.equal(seenCalls[0].apiKeyHeader, 'AQ.fake-vertex-key');
   assert.equal(seenCalls[0].body.contents[0].role, 'user');
@@ -717,7 +717,7 @@ test('worker routes Clube CAMBLU users to CAMBLU_GEMINI_API_KEY on Vertex AI and
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${cambluToken}` },
       body: JSON.stringify({
-        model: 'gemini-flash-latest',
+        model: 'gemini-helium',
         isNewDeck: true,
         stream: true,
         enableCoverageAudit: true,
@@ -778,7 +778,7 @@ test('worker routes Clube CAMBLU users to CAMBLU_GEMINI_API_KEY on Vertex AI and
 
     assert.equal(aiCalls.length, 6);
     // Calls 0..3: CAMBLU generate phase1, audit phase2, tutor, stats -> all Vertex AI + CAMBLU key + Gemini 3.x only
-    assert.equal(aiCalls[0].url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:streamGenerateContent?alt=sse');
+    assert.equal(aiCalls[0].url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-helium:streamGenerateContent?alt=sse');
     assert.equal(aiCalls[1].url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent');
     assert.equal(aiCalls[2].url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent');
     assert.equal(aiCalls[3].url, 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent');

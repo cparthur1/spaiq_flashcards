@@ -52,7 +52,7 @@ test('callGeminiWithCoverageAudit audits with flash-lite and complements in same
     calls.push({ url, body });
 
     if (calls.length === 1) {
-      assert.ok(url.includes('/models/gemini-3.8-flash:streamGenerateContent'));
+      assert.ok(url.includes('/models/gemini-helium:streamGenerateContent'));
       return new Response(createSseStream([
         makeGeminiTextChunk(JSON.stringify(initialCards)),
         '[DONE]'
@@ -75,7 +75,7 @@ test('callGeminiWithCoverageAudit audits with flash-lite and complements in same
     }
 
     if (calls.length === 3) {
-      assert.ok(url.includes('/models/gemini-3.8-flash:streamGenerateContent'));
+      assert.ok(url.includes('/models/gemini-helium:streamGenerateContent'));
       // Verify continuation in same chat history: user(materials), model(initialJson), user(complementPrompt)
       assert.equal(body.contents.length, 3);
       assert.equal(body.contents[0].role, 'user');
@@ -93,7 +93,7 @@ test('callGeminiWithCoverageAudit audits with flash-lite and complements in same
   };
 
   const res = await callGeminiWithCoverageAudit({
-    model: 'gemini-flash-latest',
+    model: 'gemini-helium',
     contents: [{ role: 'user', parts: [{ text: 'Prompt inicial' }, { text: 'Material sobre SRAA e nefrologia' }] }],
     systemInstruction: { parts: [{ text: 'SYS' }] },
     generationConfig: { responseMimeType: 'application/json' },
@@ -133,7 +133,7 @@ test('callGeminiWithCoverageAudit skips audit when >= 100 playable cards are gen
   };
 
   const res = await callGeminiWithCoverageAudit({
-    model: 'gemini-flash-latest',
+    model: 'gemini-helium',
     contents: [{ role: 'user', parts: [{ text: 'Prompt' }, { text: 'Material' }] }],
     apiKey: 'test-key',
     fetchImpl: mockFetch
@@ -173,7 +173,7 @@ test('worker /api/ai/generate allows unauthenticated free trial with isNewDeck=t
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'gemini-flash-latest',
+        model: 'gemini-helium',
         isNewDeck: true,
         stream: true,
         enableCoverageAudit: true,
@@ -229,10 +229,10 @@ test('callGeminiWithCoverageAudit streams immediately with keepalive, filters th
   };
 
   const res = await callGeminiWithCoverageAudit({
-    model: 'gemini-flash-latest',
+    model: 'gemini-helium',
     contents: [{ role: 'user', parts: [{ text: 'Prompt' }, { text: 'Material' }] }],
     generationConfig: {
-      thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true },
+      thinkingConfig: { thinkingLevel: 'MEDIUM', includeThoughts: true },
       responseMimeType: 'application/json'
     },
     apiKey: 'test-key',
@@ -259,7 +259,7 @@ test('callGeminiWithCoverageAudit stops keepalive and emits error meta when Gemi
   };
 
   const res = await callGeminiWithCoverageAudit({
-    model: 'gemini-flash-latest',
+    model: 'gemini-helium',
     contents: [{ role: 'user', parts: [{ text: 'Prompt' }, { text: 'Material' }] }],
     apiKey: 'test-key',
     fetchImpl: mockFetch,

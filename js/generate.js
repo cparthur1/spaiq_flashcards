@@ -970,13 +970,13 @@ const deckTools = [
 // Gemini Tool Declaration for Task Handoff from Lite to Advanced Model
 const handoffToolDeclaration = {
     name: "handoff_to_gemini_flash",
-    description: "Transfere a execução do prompt para o modelo avançado (gemini-flash-latest) quando a tarefa for complexa demais para suas capacidades como modelo leve (ex.: raciocínio avançado de múltiplos passos, síntese profunda de temas complexos, reorganização pedagógica global ou análise conceitual densa). Se a tarefa for simples ou padrão, NÃO chame esta ferramenta.",
+    description: "Transfere a execução do prompt para o modelo avançado (gemini-helium) quando a tarefa for complexa demais para suas capacidades como modelo leve (ex.: raciocínio avançado de múltiplos passos, síntese profunda de temas complexos, reorganização pedagógica global ou análise conceitual densa). Se a tarefa for simples ou padrão, NÃO chame esta ferramenta.",
     parameters: {
         type: "OBJECT",
         properties: {
             reason: {
                 type: "STRING",
-                description: "Justificativa técnica detalhada do motivo para transferir a tarefa para o gemini-flash-latest."
+                description: "Justificativa técnica detalhada do motivo para transferir a tarefa para o gemini-helium."
             }
         },
         required: ["reason"]
@@ -3284,7 +3284,7 @@ Retorne EXCLUSIVAMENTE o array JSON ([]) contendo os flashcards estruturados con
                 systemInstruction: { parts: [{ text: generationSystemInstruction }] },
                 generationConfig: {
                     thinkingConfig: {
-                        thinkingLevel: "HIGH",
+                        thinkingLevel: "MEDIUM",
                         includeThoughts: true
                     },
                     responseMimeType: "application/json"
@@ -6072,7 +6072,7 @@ function renderPromptQueue() {
     }
 }
 
-const triageSystemInstruction = "Você é o analisador de capacidade do agente de flashcards. Sua missão é decidir se você (modelo leve gemini-flash-lite-latest) é plenamente capaz de executar o comando do usuário ou se deve transferi-lo para o modelo avançado (gemini-flash-latest) através da ferramenta 'handoff_to_gemini_flash'.\n\n" +
+const triageSystemInstruction = "Você é o analisador de capacidade do agente de flashcards. Sua missão é decidir se você (modelo leve gemini-flash-lite-latest) é plenamente capaz de executar o comando do usuário ou se deve transferi-lo para o modelo avançado (gemini-helium) através da ferramenta 'handoff_to_gemini_flash'.\n\n" +
     "- Se a tarefa for comum ou direta (adicionar 1 cartão simples, editar 1 enunciado ou resposta curta, remover cartões, dúvidas conceituais): Você É CAPAZ. NÃO chame a ferramenta de handoff e responda apenas 'CAPABLE'.\n" +
     "- Se a tarefa envolver criar/inserir/editar gráficos Chart.js (```chart), editar múltiplos cartões em lote/várias seções, seguir uma instrução anterior ('implemente isso' / reclamação sobre não executar tool calls), raciocínio avançado, reestruturação profunda do baralho ou elaboração pedagógica complexa: Chame 'handoff_to_gemini_flash' com o motivo detalhado.\n\n" +
     "Sempre priorize economizar tokens do modelo avançado quando você for realmente capaz.";
@@ -6112,7 +6112,7 @@ async function analyzePromptCapability(userPrompt) {
             const reason = handoffCall.functionCall.args?.reason || 'Complexidade avaliada como superior à capacidade do modelo leve.';
             console.log('[AI Agent Analysis] Tool call disparada: handoff_to_gemini_flash');
             console.log('[AI Agent Analysis] Motivo do handoff:', reason);
-            console.log('[AI Agent Analysis] Decisão: Encaminhar execução para gemini-flash-latest');
+            console.log('[AI Agent Analysis] Decisão: Encaminhar execução para gemini-helium');
             return { handoff: true, reason };
         }
 

@@ -504,7 +504,7 @@ test('worker /api/ai/generate returns 400 on malformed JSON, fails closed on Fir
     // Single-part prompt still passes material parts to auditMaterialCoverageWithFlashLite
     const auditBodies = [];
     const singlePartRes = await callGeminiWithCoverageAudit({
-      model: 'gemini-flash-latest',
+      model: 'gemini-helium',
       contents: [{ role: 'user', parts: [{ text: 'Single material prompt' }] }],
       apiKey: 'test-key',
       keepaliveIntervalMs: 0,
