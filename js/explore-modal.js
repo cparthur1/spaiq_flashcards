@@ -21,6 +21,13 @@ import {
 import { shareDeckToCloud, subscribeToAllSharedSlots, showShareSuccessDialog } from './share-manager.js';
 import { getUserStatus, verifyPaymentStatus, createExtraDeckCheckoutSession, BACKEND_URL } from './backend-api.js';
 import { triggerProUnlockCelebration } from './engine/pro-unlock-celebration.js';
+import {
+  openPaymentConfirmation,
+  updatePaymentConfirmation,
+  closePaymentConfirmation,
+  formatConfirmationTime,
+  waitAtLeast
+} from './payment-confirmation.js';
 import { ROUTES, shuffleArray, escapeHtml, sanitizeImageUrl, encodeStoragePayload, openModalWithMotion, closeModalWithMotion, buildGoogleProChipHtml, buildGoogleProfileAvatarHtml } from './utils.js';
 import { t, applyTranslations } from './i18n.js';
 import { appAlert, appConfirm } from './dialogs.js';
@@ -180,6 +187,162 @@ export function initExploreModal() {
 
   // Listen to Auth State
   let handlingSessionId = false;
+  const getProPlanMeta = (plan) => {
+    const isMonthly = plan === 'pro_monthly';
+    return {
+      itemLabel: isMonthly ? t('dw_item_pro_monthly') : t('dw_item_pro_18m'),
+      amountText: isMonthly ? t('dw_amount_pro_monthly') : t('dw_amount_pro_18m')
+    };
+  };
+
+  const runSessionVerification = async (sessionId, activeUser) => {
+    const waitStart = Date.now();
+    openPaymentConfirmation({
+      phase: 'waiting',
+      avatarIcon: 'workspace_premium',
+      subject: 'Spaiq Flashcards',
+      amountText: '',
+      rows: [
+        { label: t('dw_row_item'), value: 'Stripe' },
+        { label: t('dw_row_status'), value: t('dw_status_pending') }
+      ],
+      statusLabel: t('dw_verifying_payment')
+    });
+
+    try {
+      const verifyResult = await verifyPaymentStatus(sessionId);
+      await waitAtLeast(waitStart, 1250);
+
+      if (verifyResult?.type === 'extra_deck' || verifyResult?.extraGenerations) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('session_id');
+        window.history.replaceState({}, document.title, cleanUrl.toString());
+
+        const resolvedUser = activeUser || currentUser;
+        let totalExtrasDisplay = Number(localStorage.getItem('spaiq_extra_generations') || 0);
+        if (resolvedUser) {
+          await refreshUserProStatus(resolvedUser, true);
+          totalExtrasDisplay = Number(userProStatus?.extraGenerations ?? totalExtrasDisplay);
+        } else if (verifyResult.paid !== false && !verifyResult.alreadyClaimed) {
+          totalExtrasDisplay += 1;
+          localStorage.setItem('spaiq_extra_generations', String(totalExtrasDisplay));
+        }
+
+        if (verifyResult.alreadyClaimed && !resolvedUser) {
+          closePaymentConfirmation();
+          return;
+        }
+
+        try {
+          window.dispatchEvent(new CustomEvent('flashcards:pro-updated', { detail: { extraGenerations: totalExtrasDisplay } }));
+        } catch (e) {}
+
+        const extraAmount = isUserPro(resolvedUser, userProStatus)
+          ? t('dw_amount_extra_deck_pro')
+          : t('dw_amount_extra_deck');
+        const isGeneratePage = typeof window !== 'undefined' && window.location.pathname.includes('generate');
+
+        updatePaymentConfirmation({
+          phase: 'confirmed',
+          avatarIcon: 'auto_awesome',
+          subject: 'Spaiq Flashcards',
+          amountText: extraAmount,
+          rows: [
+            { label: t('dw_row_item'), value: t('dw_item_extra_deck') },
+            { label: t('dw_row_status'), value: t('dw_status_pending') }
+          ],
+          confirmedRow: { label: t('dw_row_time'), value: formatConfirmationTime() },
+          doneLabel: t('dw_generate_now'),
+          onDone: () => {
+            if (isGeneratePage) {
+              try {
+                window.__extraDeckJustPaid = true;
+                window.dispatchEvent(new CustomEvent('flashcards:extra-deck-paid', { detail: { verifyResult } }));
+              } catch (e) {}
+            } else {
+              window.location.href = '/pages/generate.html?open_ai_modal=true';
+            }
+          }
+        });
+        return;
+      }
+
+      if (verifyResult?.isPro) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('session_id');
+        window.history.replaceState({}, document.title, cleanUrl.toString());
+
+        const resolvedUser = activeUser || currentUser;
+        if (resolvedUser) {
+          const status = await refreshUserProStatus(resolvedUser, true);
+          const planMeta = getProPlanMeta(status?.subscription?.plan || verifyResult?.plan || selectedProPlan);
+          updatePaymentConfirmation({
+            phase: 'confirmed',
+            avatarIcon: 'workspace_premium',
+            subject: 'Spaiq Flashcards',
+            amountText: planMeta.amountText,
+            rows: [
+              { label: t('dw_row_item'), value: planMeta.itemLabel },
+              { label: t('dw_row_status'), value: t('dw_status_pending') }
+            ],
+            confirmedRow: { label: t('dw_row_time'), value: formatConfirmationTime() },
+            doneLabel: t('dw_done'),
+            onDone: () => {
+              closeProModal();
+              try {
+                window.__extraDeckJustPaid = true;
+                window.dispatchEvent(new CustomEvent('flashcards:extra-deck-paid', { detail: { verifyResult } }));
+              } catch (e) {}
+            }
+          });
+        } else {
+          const planMeta = getProPlanMeta(verifyResult?.plan || selectedProPlan);
+          updatePaymentConfirmation({
+            phase: 'confirmed',
+            avatarIcon: 'workspace_premium',
+            subject: 'Spaiq Flashcards',
+            amountText: planMeta.amountText,
+            rows: [
+              { label: t('dw_row_item'), value: planMeta.itemLabel },
+              { label: t('dw_row_status'), value: t('dw_status_pending') }
+            ],
+            confirmedRow: { label: t('dw_row_status'), value: t('dw_status_login_needed') },
+            doneLabel: t('dw_sign_in_link'),
+            onDone: () => {
+              if (typeof window.flashcardsOpenAccountModal === 'function') {
+                window.flashcardsOpenAccountModal();
+              }
+            }
+          });
+        }
+        return;
+      }
+
+      updatePaymentConfirmation({
+        phase: 'error',
+        errorMessage: t('dw_verify_not_ready'),
+        onConfirm: () => {
+          runSessionVerification(sessionId, currentUser || activeUser);
+        },
+        onClose: () => {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete('session_id');
+          window.history.replaceState({}, document.title, cleanUrl.toString());
+        }
+      });
+    } catch (err) {
+      console.warn('[Stripe Return] Erro ao verificar pagamento após retorno:', err);
+      await waitAtLeast(waitStart, 1000);
+      updatePaymentConfirmation({
+        phase: 'error',
+        errorMessage: err?.message || t('dw_verify_not_ready'),
+        onConfirm: () => {
+          runSessionVerification(sessionId, currentUser || activeUser);
+        }
+      });
+    }
+  };
+
   onAuthChange(async (user) => {
     const prevUid = currentUser?.uid;
     currentUser = user;
@@ -189,56 +352,7 @@ export function initExploreModal() {
 
     if (sessionId && !handlingSessionId) {
       handlingSessionId = true;
-      try {
-        const verifyResult = await verifyPaymentStatus(sessionId);
-        const cleanUrl = new URL(window.location.href);
-        cleanUrl.searchParams.delete('session_id');
-        window.history.replaceState({}, document.title, cleanUrl.toString());
-
-        if (verifyResult?.type === 'extra_deck' || verifyResult?.extraGenerations) {
-          let totalExtrasDisplay = Number(localStorage.getItem('spaiq_extra_generations') || 0);
-          if (user) {
-            await refreshUserProStatus(user, true);
-            totalExtrasDisplay = Number(userProStatus?.extraGenerations ?? totalExtrasDisplay);
-          } else if (verifyResult.paid !== false && !verifyResult.alreadyClaimed) {
-            totalExtrasDisplay += 1;
-            localStorage.setItem('spaiq_extra_generations', String(totalExtrasDisplay));
-          }
-
-          if (verifyResult.alreadyClaimed && !user) {
-            return;
-          }
-
-          try {
-            window.__extraDeckJustPaid = true;
-            window.dispatchEvent(new CustomEvent('flashcards:extra-deck-paid', { detail: { verifyResult } }));
-            window.dispatchEvent(new CustomEvent('flashcards:pro-updated', { detail: { extraGenerations: totalExtrasDisplay } }));
-          } catch (e) {}
-
-          const isGeneratePage = typeof window !== 'undefined' && window.location.pathname.includes('generate');
-          if (!isGeneratePage) {
-            await appAlert(t('extra_deck_payment_success'), { variant: 'success' });
-            // If on another page, redirect to generate page and open AI modal automatically
-            window.location.href = '/pages/generate.html?open_ai_modal=true';
-          }
-        } else if (verifyResult?.isPro) {
-          if (user) {
-            await refreshUserProStatus(user, true);
-            triggerProUnlockCelebration();
-            try {
-              window.__extraDeckJustPaid = true;
-              window.dispatchEvent(new CustomEvent('flashcards:extra-deck-paid', { detail: { verifyResult } }));
-            } catch (e) {}
-          } else {
-            await appAlert(t('payment_identified_login_pro'), { variant: 'info' });
-            if (typeof window.flashcardsOpenAccountModal === 'function') {
-              window.flashcardsOpenAccountModal();
-            }
-          }
-        }
-      } catch (err) {
-        console.warn('[Stripe Return] Erro ao verificar pagamento após retorno:', err);
-      }
+      await runSessionVerification(sessionId, user);
     }
 
     if (user) {
@@ -344,30 +458,78 @@ function destroyActiveStripeForm() {
   if (formEl) formEl.innerHTML = '';
 }
 
-function startProPaymentPolling(sessionId = null) {
+function startProPaymentPolling(sessionId = null, waitStart = Date.now(), plan = selectedProPlan) {
   stopProPaymentPolling();
+  const isMonthly = plan === 'pro_monthly';
+  const itemLabel = isMonthly ? t('dw_item_pro_monthly') : t('dw_item_pro_18m');
+  const amountText = isMonthly ? t('dw_amount_pro_monthly') : t('dw_amount_pro_18m');
+
   let attempts = 0;
+  let checking = false;
   const maxAttempts = 40; // ~2 minutes at 3s intervals (covers async Pix confirmation)
-  paymentPollingInterval = setInterval(async () => {
+
+  const checkOnce = async () => {
+    if (checking) return;
+    checking = true;
     attempts += 1;
     const modal = document.getElementById('pro-subscription-modal');
     if (!modal || modal.classList.contains('hidden') || attempts > maxAttempts) {
       stopProPaymentPolling();
+      checking = false;
+      if (attempts > maxAttempts) {
+        updatePaymentConfirmation({
+          phase: 'error',
+          errorMessage: t('dw_verify_not_ready'),
+          onConfirm: () => {
+            openPaymentConfirmation({
+              phase: 'waiting',
+              avatarIcon: 'workspace_premium',
+              subject: 'Spaiq Flashcards',
+              amountText,
+              rows: [
+                { label: t('dw_row_item'), value: itemLabel },
+                { label: t('dw_row_status'), value: t('dw_status_pending') }
+              ],
+              statusLabel: t('dw_waiting_stripe')
+            });
+            startProPaymentPolling(sessionId, Date.now(), plan);
+          }
+        });
+      }
       return;
     }
     try {
       const verifyRes = sessionId ? await verifyPaymentStatus(sessionId).catch(() => null) : null;
       if (verifyRes?.isPro) {
         stopProPaymentPolling();
+        await waitAtLeast(waitStart, 1250);
         const status = await refreshUserProStatus(currentUser, true);
         renderProModalContent();
         renderModalContent();
-        if (status?.isPro) {
-          triggerProUnlockCelebration();
+        if (status?.isPro || verifyRes?.isPro) {
+          updatePaymentConfirmation({
+            phase: 'confirmed',
+            avatarIcon: 'workspace_premium',
+            subject: 'Spaiq Flashcards',
+            amountText,
+            rows: [
+              { label: t('dw_row_item'), value: itemLabel },
+              { label: t('dw_row_status'), value: t('dw_status_pending') }
+            ],
+            confirmedRow: { label: t('dw_row_time'), value: formatConfirmationTime() },
+            doneLabel: t('dw_done'),
+            onDone: () => {
+              closeProModal();
+            }
+          });
         }
       }
     } catch (e) {}
-  }, 3000);
+    checking = false;
+  };
+
+  window.setTimeout(checkOnce, 1800);
+  paymentPollingInterval = setInterval(checkOnce, 3000);
 }
 
 export function stopProPaymentPolling() {
@@ -1037,19 +1199,20 @@ async function mountStripeEmbeddedForm(plan = selectedProPlan) {
             console.error('Payment confirmation error:', actionResult.error);
             return;
           }
-          startProPaymentPolling(activeCheckoutSessionId);
-          setTimeout(async () => {
-            if (activeCheckoutSessionId) {
-              await verifyPaymentStatus(activeCheckoutSessionId).catch(() => null);
-            }
-            const status = await refreshUserProStatus(currentUser, true);
-            renderProModalContent();
-            renderModalContent();
-            if (status?.isPro) {
-              stopProPaymentPolling();
-              triggerProUnlockCelebration();
-            }
-          }, 2000);
+          const isMonthlyPlan = targetPlan === 'pro_monthly';
+          const waitStart = Date.now();
+          openPaymentConfirmation({
+            phase: 'waiting',
+            avatarIcon: 'workspace_premium',
+            subject: 'Spaiq Flashcards',
+            amountText: isMonthlyPlan ? t('dw_amount_pro_monthly') : t('dw_amount_pro_18m'),
+            rows: [
+              { label: t('dw_row_item'), value: isMonthlyPlan ? t('dw_item_pro_monthly') : t('dw_item_pro_18m') },
+              { label: t('dw_row_status'), value: t('dw_status_pending') }
+            ],
+            statusLabel: t('dw_waiting_stripe')
+          });
+          startProPaymentPolling(activeCheckoutSessionId, waitStart, targetPlan);
         } catch (error) {
           console.error('Payment confirmation error:', error);
         }
@@ -1227,10 +1390,23 @@ export function renderExtraDeckModalContent() {
     const newPayBtn = payBtn.cloneNode(true);
     payBtn.parentNode.replaceChild(newPayBtn, payBtn);
 
-    newPayBtn.addEventListener('click', async () => {
+    const startExtraDeckCheckout = async () => {
+      const extraAmount = pro ? t('dw_amount_extra_deck_pro') : t('dw_amount_extra_deck');
       newPayBtn.disabled = true;
       newPayBtn.classList.add('opacity-50', 'pointer-events-none');
       if (loadingIndicator) loadingIndicator.classList.remove('hidden');
+
+      openPaymentConfirmation({
+        phase: 'waiting',
+        avatarIcon: 'auto_awesome',
+        subject: 'Spaiq Flashcards',
+        amountText: extraAmount,
+        rows: [
+          { label: t('dw_row_item'), value: t('dw_item_extra_deck') },
+          { label: t('dw_row_status'), value: t('dw_status_redirect') }
+        ],
+        statusLabel: t('dw_preparing_stripe')
+      });
 
       try {
         if (typeof window.__saveCurrentGenerationDraft === 'function') {
@@ -1254,12 +1430,18 @@ export function renderExtraDeckModalContent() {
         }
       } catch (err) {
         console.error('[Stripe Checkout Error]:', err);
-        await appAlert(err.message || t('checkout_init_error'), { variant: 'warning' });
+        updatePaymentConfirmation({
+          phase: 'error',
+          errorMessage: err.message || t('checkout_init_error'),
+          onConfirm: startExtraDeckCheckout
+        });
         newPayBtn.disabled = false;
         newPayBtn.classList.remove('opacity-50', 'pointer-events-none');
         if (loadingIndicator) loadingIndicator.classList.add('hidden');
       }
-    });
+    };
+
+    newPayBtn.addEventListener('click', startExtraDeckCheckout);
   }
 }
 

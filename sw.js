@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Arthur <arthur.paludo.c@gmail.com>
  */
 
-const CACHE_NAME = 'flashcards-v15.83'; // Increment version to trigger update
+const CACHE_NAME = 'flashcards-v15.84'; // Increment version to trigger update
 
 const BASE_PATH = self.registration && self.registration.scope 
   ? new URL(self.registration.scope).pathname.replace(/\/$/, '') 
@@ -19,6 +19,7 @@ const RAW_ASSETS = [
   '/pages/how-to-write-good-flashcards.html',
   '/css/tailwind.min.css',
   '/css/style.css',
+  '/css/distortion-waves.css',
   '/assets/fonts/fonts.css',
   '/assets/fonts/bitcount-prop-single.woff2',
   '/assets/fonts/material-symbols-rounded.woff2',
@@ -50,6 +51,7 @@ const RAW_ASSETS = [
   '/js/slot-manager.js',
   '/js/share-manager.js',
   '/js/explore-modal.js',
+  '/js/payment-confirmation.js',
   '/js/pending-generation.js',
   '/js/bulk-add.js',
   '/js/chart-renderer.js',

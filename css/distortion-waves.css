@@ -1,0 +1,770 @@
+/* ==========================================================================
+   Distortion Waves Payment Confirmation Card (Spaiq Flashcards)
+   - Top-layer <dialog> sem blur no ::backdrop (GPU composited)
+   - Pulso iridescente contínuo enquanto aguarda confirmação do Stripe
+   - Onda cromática ascendente com distorção SVG na confirmação final
+   ========================================================================== */
+
+dialog.dw-dialog {
+  margin: auto;
+  padding: 0;
+  inline-size: min(92vw, 25.5rem);
+  max-block-size: 92dvh;
+  border: none;
+  border-radius: 28px;
+  background: transparent;
+  color: #f4f7fb;
+  overflow: visible;
+  font-family: 'Inter', 'Roboto Flex', system-ui, -apple-system, sans-serif;
+  opacity: 0;
+  scale: 0.94;
+  translate: 0 14px;
+  transition:
+    opacity 160ms cubic-bezier(0.2, 0, 0, 1),
+    scale 200ms cubic-bezier(0.32, 0, 0.2, 1),
+    translate 200ms cubic-bezier(0.32, 0, 0.2, 1),
+    display 200ms allow-discrete,
+    overlay 200ms allow-discrete;
+}
+
+dialog.dw-dialog[open] {
+  opacity: 1;
+  scale: 1;
+  translate: 0 0;
+  transition:
+    opacity 180ms cubic-bezier(0.2, 0, 0, 1),
+    scale 320ms cubic-bezier(0.34, 1.35, 0.64, 1),
+    translate 320ms cubic-bezier(0.34, 1.35, 0.64, 1),
+    display 320ms allow-discrete,
+    overlay 320ms allow-discrete;
+}
+
+dialog.dw-dialog[data-closing] {
+  opacity: 0;
+  scale: 0.94;
+  translate: 0 12px;
+  transition:
+    opacity 130ms cubic-bezier(0.3, 0, 0.8, 0.15),
+    scale 140ms cubic-bezier(0.3, 0, 0.8, 0.15),
+    translate 140ms cubic-bezier(0.3, 0, 0.8, 0.15);
+}
+
+dialog.dw-dialog::backdrop {
+  background-color: rgb(6 10 18 / 0);
+  transition:
+    background-color 180ms cubic-bezier(0.2, 0, 0, 1),
+    display 180ms allow-discrete,
+    overlay 180ms allow-discrete;
+}
+
+dialog.dw-dialog[open]::backdrop {
+  background-color: rgb(6 10 18 / 0.64);
+}
+
+dialog.dw-dialog[data-closing]::backdrop {
+  background-color: rgb(6 10 18 / 0);
+}
+
+@starting-style {
+  dialog.dw-dialog[open] {
+    opacity: 0;
+    scale: 0.92;
+    translate: 0 18px;
+  }
+
+  dialog.dw-dialog[open]::backdrop {
+    background-color: rgb(6 10 18 / 0);
+  }
+}
+
+.dw-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 28px;
+  background: linear-gradient(180deg, #161b24 0%, #10141b 58%, #0b0e14 100%);
+  border: 1px solid rgb(255 255 255 / 0.13);
+  box-shadow:
+    0 26px 64px rgb(0 0 0 / 0.56),
+    0 6px 20px rgb(0 0 0 / 0.36),
+    inset 0 1px 0 rgb(255 255 255 / 0.14);
+  transition: border-color 300ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.dw-card[data-phase='waiting'] {
+  border-color: rgb(147 197 253 / 0.36);
+}
+
+.dw-card[data-phase='sweeping'] {
+  border-color: rgb(255 255 255 / 0.34);
+}
+
+.dw-card[data-phase='confirmed'] {
+  border-color: rgb(74 222 128 / 0.3);
+}
+
+.dw-card[data-phase='error'] {
+  border-color: rgb(248 113 113 / 0.42);
+}
+
+.dw-close-btn {
+  position: absolute;
+  inset-block-start: 0.95rem;
+  inset-inline-end: 0.95rem;
+  z-index: 8;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 9999px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.06);
+  color: rgb(255 255 255 / 0.82);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    transform 140ms ease,
+    opacity 180ms ease;
+}
+
+.dw-close-btn[hidden] {
+  display: none;
+}
+
+.dw-close-btn:hover {
+  background: rgb(255 255 255 / 0.14);
+  color: #ffffff;
+}
+
+.dw-close-btn:active {
+  transform: scale(0.92);
+}
+
+.dw-close-btn:focus-visible {
+  outline: 3px solid #3b82f7;
+  outline-offset: 2px;
+}
+
+.dw-close-btn .material-symbols-rounded {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.dw-card-content {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: 1.2rem;
+  padding: 1.95rem 1.45rem 1.5rem;
+  will-change: filter;
+}
+
+.dw-header {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 0.52rem;
+  padding-inline: 1.25rem;
+}
+
+.dw-avatar-stage {
+  position: relative;
+  inline-size: 62px;
+  block-size: 62px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  margin-block-end: 0.25rem;
+}
+
+.dw-avatar-ring {
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: 9999px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--dw-avatar-accent, linear-gradient(145deg, #3b82f7 0%, #1d4ed8 100%));
+  border: 2px solid rgb(255 255 255 / 0.22);
+  color: #ffffff;
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.34);
+  transition:
+    opacity 220ms cubic-bezier(0.2, 0, 0, 1),
+    scale 300ms cubic-bezier(0.34, 1.35, 0.64, 1);
+}
+
+.dw-avatar-ring img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dw-avatar-ring .material-symbols-rounded {
+  font-size: 27px;
+  line-height: 1;
+  font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24;
+}
+
+.dw-avatar-ring[data-hidden='true'] {
+  opacity: 0;
+  scale: 0.72;
+}
+
+.dw-check-circle {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: linear-gradient(160deg, #4ade80 0%, #22c55e 62%, #16a34a 100%);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  box-shadow:
+    0 10px 26px rgb(34 197 94 / 0.44),
+    inset 0 1px 0 rgb(255 255 255 / 0.45);
+  opacity: 0;
+  scale: 0.5;
+  pointer-events: none;
+  transition:
+    opacity 220ms cubic-bezier(0.2, 0, 0, 1),
+    scale 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.dw-check-circle .material-symbols-rounded {
+  font-size: 32px;
+  line-height: 1;
+  font-variation-settings: 'FILL' 0, 'wght' 700, 'GRAD' 0, 'opsz' 32;
+}
+
+.dw-check-circle[data-visible='true'] {
+  opacity: 1;
+  scale: 1;
+}
+
+.dw-error-circle {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: linear-gradient(160deg, #f87171 0%, #dc2626 100%);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 10px 24px rgb(220 38 38 / 0.38);
+}
+
+.dw-error-circle[hidden] {
+  display: none;
+}
+
+.dw-error-circle .material-symbols-rounded {
+  font-size: 30px;
+  line-height: 1;
+  font-variation-settings: 'FILL' 0, 'wght' 600, 'GRAD' 0, 'opsz' 28;
+}
+
+.dw-subtitle {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.38;
+  color: #9ba6b8;
+}
+
+.dw-subtitle strong {
+  color: #f4f7fb;
+  font-weight: 700;
+}
+
+.dw-amount {
+  margin: 0;
+  font-size: clamp(1.95rem, 7.6vw, 2.55rem);
+  font-weight: 780;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+.dw-details-box {
+  border-radius: 18px;
+  background: rgb(255 255 255 / 0.055);
+  border: 1px solid rgb(255 255 255 / 0.09);
+  padding: 0.2rem 1rem;
+  display: grid;
+}
+
+.dw-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  padding-block: 0.78rem;
+  font-size: 0.87rem;
+}
+
+.dw-detail-row + .dw-detail-row {
+  border-block-start: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.dw-detail-label {
+  color: #9ba6b8;
+  flex-shrink: 0;
+}
+
+.dw-detail-value {
+  color: #f4f7fb;
+  font-weight: 620;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.dw-status-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-block-size: 1.4rem;
+  font-size: 0.83rem;
+  font-weight: 560;
+  color: #bfdbfe;
+  text-align: center;
+}
+
+.dw-status-line[hidden] {
+  display: none;
+}
+
+.dw-error-note {
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: 12px;
+  background: rgb(220 38 38 / 0.16);
+  border: 1px solid rgb(248 113 113 / 0.35);
+  color: #fecaca;
+  font-size: 0.83rem;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.dw-error-note[hidden] {
+  display: none;
+}
+
+.dw-actions {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.dw-primary-btn {
+  position: relative;
+  inline-size: 100%;
+  min-block-size: 50px;
+  padding: 0.75rem 1.25rem;
+  border: none;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #ffffff 0%, #edf1f6 100%);
+  color: #0d1117;
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow:
+    0 6px 20px rgb(0 0 0 / 0.3),
+    inset 0 1px 0 #ffffff;
+  transition:
+    transform 200ms cubic-bezier(0.34, 1.35, 0.64, 1),
+    opacity 180ms ease,
+    box-shadow 200ms ease;
+}
+
+.dw-primary-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow:
+    0 10px 26px rgb(0 0 0 / 0.4),
+    inset 0 1px 0 #ffffff;
+}
+
+.dw-primary-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+}
+
+.dw-primary-btn:disabled {
+  cursor: wait;
+  opacity: 0.9;
+}
+
+.dw-primary-btn:focus-visible {
+  outline: 3px solid #3b82f7;
+  outline-offset: 3px;
+}
+
+.dw-secondary-btn {
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: 0.45rem 1rem;
+  border-radius: 9999px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background: rgb(255 255 255 / 0.055);
+  color: #e2e8f0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.dw-secondary-btn[hidden] {
+  display: none;
+}
+
+.dw-secondary-btn:hover {
+  background: rgb(255 255 255 / 0.12);
+  color: #ffffff;
+}
+
+.dw-secondary-btn:focus-visible {
+  outline: 3px solid #3b82f7;
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Chromatic Distortion Wave Layers (GPU-composited)
+   ========================================================================== */
+.dw-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: 28px;
+}
+
+.dw-pulse-aura {
+  position: absolute;
+  inset: 0;
+  border-radius: 28px;
+  opacity: 0;
+  background:
+    radial-gradient(65% 48% at 15% 18%, rgb(59 130 247 / 0.36), transparent 68%),
+    radial-gradient(65% 48% at 85% 20%, rgb(192 132 252 / 0.36), transparent 70%),
+    radial-gradient(75% 45% at 50% 96%, rgb(34 211 238 / 0.34), transparent 70%);
+  mix-blend-mode: screen;
+  transition: opacity 280ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.dw-overlay[data-phase='waiting'] .dw-pulse-aura {
+  opacity: 0.88;
+  animation: dw-aura-pulse 2100ms ease-in-out infinite;
+}
+
+@keyframes dw-aura-pulse {
+  0%,
+  100% {
+    opacity: 0.34;
+    transform: scale(0.98);
+    filter: hue-rotate(0deg);
+  }
+  50% {
+    opacity: 0.94;
+    transform: scale(1.03);
+    filter: hue-rotate(24deg);
+  }
+}
+
+.dw-pulse-band {
+  position: absolute;
+  inset-inline: -16%;
+  block-size: 46%;
+  inset-block-end: -24%;
+  opacity: 0;
+  background: linear-gradient(
+    95deg,
+    rgb(34 211 238 / 0.44) 0%,
+    rgb(59 130 247 / 0.48) 22%,
+    rgb(168 85 247 / 0.48) 44%,
+    rgb(244 114 182 / 0.44) 64%,
+    rgb(250 204 21 / 0.36) 82%,
+    rgb(74 222 128 / 0.42) 100%
+  );
+  mask-image: linear-gradient(180deg, transparent 0%, #000 42%, #000 58%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 42%, #000 58%, transparent 100%);
+  filter: blur(18px) saturate(160%);
+  mix-blend-mode: screen;
+  transform: translateY(100%);
+}
+
+.dw-overlay[data-phase='waiting'] .dw-pulse-band {
+  animation: dw-waiting-wave 2200ms cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+@keyframes dw-waiting-wave {
+  0% {
+    opacity: 0;
+    transform: translateY(55%) scaleY(0.8);
+  }
+  28% {
+    opacity: 0.74;
+  }
+  65% {
+    opacity: 0.68;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-220%) scaleY(1.18);
+  }
+}
+
+.dw-sweep-band {
+  position: absolute;
+  inset-inline: -18%;
+  inset-block-end: 0;
+  block-size: 56%;
+  opacity: 0;
+  transform: translateY(112%);
+  background: linear-gradient(
+    102deg,
+    rgb(56 189 248 / 0.78) 0%,
+    rgb(59 130 247 / 0.76) 18%,
+    rgb(192 132 252 / 0.82) 34%,
+    rgb(244 114 182 / 0.78) 50%,
+    rgb(251 146 60 / 0.68) 66%,
+    rgb(250 204 21 / 0.72) 82%,
+    rgb(74 222 128 / 0.8) 100%
+  );
+  mask-image: linear-gradient(180deg, transparent 0%, #000 30%, #000 70%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 30%, #000 70%, transparent 100%);
+  backdrop-filter: blur(5px) saturate(165%);
+  -webkit-backdrop-filter: blur(5px) saturate(165%);
+  mix-blend-mode: screen;
+  will-change: transform, opacity;
+}
+
+.dw-sweep-chroma {
+  position: absolute;
+  inset-inline: -10%;
+  inset-block-start: 28%;
+  block-size: 22%;
+  background: linear-gradient(
+    90deg,
+    rgb(34 211 238 / 0.9),
+    rgb(255 255 255 / 0.82),
+    rgb(244 114 182 / 0.9),
+    rgb(250 204 21 / 0.82)
+  );
+  filter: blur(12px);
+  opacity: 0.72;
+}
+
+.dw-overlay[data-phase='sweeping'] .dw-sweep-band {
+  animation: dw-confirm-sweep 1180ms cubic-bezier(0.22, 0.72, 0.24, 1) forwards;
+}
+
+@keyframes dw-confirm-sweep {
+  0% {
+    opacity: 0;
+    transform: translateY(108%) scaleY(0.86);
+  }
+  14% {
+    opacity: 0.95;
+  }
+  52% {
+    opacity: 0.96;
+    transform: translateY(-48%) scaleY(1.12);
+  }
+  82% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-215%) scaleY(0.95);
+  }
+}
+
+.dw-corner-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 28px;
+  opacity: 0;
+  background:
+    radial-gradient(62% 46% at 8% 8%, rgb(190 242 100 / 0.48), transparent 68%),
+    radial-gradient(64% 48% at 92% 8%, rgb(217 70 239 / 0.48), transparent 70%),
+    radial-gradient(70% 24% at 50% 94%, rgb(52 211 153 / 0.32), transparent 72%);
+  mix-blend-mode: screen;
+  will-change: opacity;
+}
+
+.dw-overlay[data-phase='sweeping'] .dw-corner-glow {
+  animation: dw-corner-linger 1850ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes dw-corner-linger {
+  0%,
+  38% {
+    opacity: 0;
+  }
+  62% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.dw-sparkles {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 28px;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.dw-overlay[data-phase='waiting'] .dw-sparkles,
+.dw-overlay[data-phase='sweeping'] .dw-sparkles {
+  opacity: 1;
+}
+
+.dw-sparkle {
+  position: absolute;
+  inline-size: var(--sp-size, 3px);
+  block-size: var(--sp-size, 3px);
+  inset-inline-start: var(--sp-x, 50%);
+  inset-block-start: var(--sp-y, 50%);
+  border-radius: 9999px;
+  background: var(--sp-color, #ffffff);
+  box-shadow: 0 0 8px 1px var(--sp-color, #ffffff);
+  opacity: 0;
+}
+
+.dw-overlay[data-phase='waiting'] .dw-sparkle {
+  animation: dw-sparkle-float 1900ms ease-in-out var(--sp-delay, 0ms) infinite;
+}
+
+.dw-overlay[data-phase='sweeping'] .dw-sparkle {
+  animation: dw-sparkle-burst 1050ms cubic-bezier(0.22, 1, 0.36, 1) var(--sp-delay, 0ms) forwards;
+}
+
+@keyframes dw-sparkle-float {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.4);
+  }
+  45% {
+    opacity: 0.92;
+    transform: translateY(-10px) scale(1.1);
+  }
+  80% {
+    opacity: 0.25;
+    transform: translateY(-24px) scale(0.7);
+  }
+}
+
+@keyframes dw-sparkle-burst {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.35);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-48px) scale(0.4);
+  }
+}
+
+.dw-edge-beam {
+  position: absolute;
+  inset: 0;
+  border-radius: 28px;
+  padding: 1.5px;
+  opacity: 0;
+  background: linear-gradient(
+    135deg,
+    rgb(59 130 247 / 0.88),
+    rgb(34 211 238 / 0.85),
+    rgb(168 85 247 / 0.85),
+    rgb(244 114 182 / 0.85),
+    rgb(74 222 128 / 0.85)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  transition: opacity 260ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.dw-overlay[data-phase='waiting'] .dw-edge-beam {
+  opacity: 0.72;
+  animation: dw-beam-breathe 1800ms ease-in-out infinite;
+}
+
+.dw-overlay[data-phase='sweeping'] .dw-edge-beam {
+  animation: dw-beam-flash 1500ms ease-out forwards;
+}
+
+@keyframes dw-beam-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.88;
+  }
+}
+
+@keyframes dw-beam-flash {
+  0% {
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.dw-dialog,
+  dialog.dw-dialog::backdrop,
+  .dw-avatar-ring,
+  .dw-check-circle,
+  .dw-primary-btn {
+    transition-duration: 120ms !important;
+    scale: 1 !important;
+    translate: 0 0 !important;
+    transform: none !important;
+  }
+
+  .dw-pulse-aura,
+  .dw-pulse-band,
+  .dw-sweep-band,
+  .dw-sparkles,
+  .dw-corner-glow,
+  .dw-edge-beam {
+    animation: none !important;
+  }
+
+  .dw-overlay[data-phase='waiting'] .dw-edge-beam {
+    opacity: 0.55;
+  }
+
+  .dw-overlay[data-phase='sweeping'] .dw-edge-beam,
+  .dw-overlay[data-phase='confirmed'] .dw-edge-beam {
+    opacity: 0;
+  }
+}
